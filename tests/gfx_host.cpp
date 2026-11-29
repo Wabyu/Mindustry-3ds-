@@ -50,12 +50,12 @@ void rect(float x, float y, float w, float h, uint32_t c) {
 void line(float x0, float y0, float x1, float y1, float width, uint32_t c) {
     char b[200]; std::snprintf(b, sizeof b, "{\"op\":\"line\",\"x0\":%.2f,\"y0\":%.2f,\"x1\":%.2f,\"y1\":%.2f,\"w\":%.2f,\"color\":%u}", x0, y0, x1, y1, width, c); emit(b);
 }
-void text(float x, float y, float scale, uint32_t c, const char* str, int align) {
+void sysText(float x, float y, float scale, uint32_t c, const char* str, int align) {
     std::string s = "{\"op\":\"text\",\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"scale\":" + std::to_string(scale) +
                     ",\"color\":" + std::to_string(c) + ",\"align\":" + std::to_string(align) + ",\"text\":\"" + esc(str) + "\"}";
     emit(s);
 }
-float textWidth(const char* str, float scale) {
+float sysTextWidth(const char* str, float scale) {
     // system font: ~13 px advance per glyph at scale 1 (approximation for layout on host)
     int n = 0; for (const char* p = str; *p; p++) if ((*p & 0xc0) != 0x80) n++;
     return n * 13.f * scale;

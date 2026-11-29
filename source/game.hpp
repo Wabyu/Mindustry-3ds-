@@ -158,6 +158,15 @@ struct BuildPlan {
     int tx, ty; int16_t block; uint8_t rotation; bool breaking;
 };
 
+// mindustry.game.Schematic: blocks relative to the lower-left corner of a w x h area
+struct Schematic {
+    struct Tile { int16_t dx, dy; int16_t block; uint8_t rotation; };
+    int w = 0, h = 0;
+    std::vector<Tile> tiles;
+    bool empty() const { return tiles.empty(); }
+};
+Schematic rotateSchematic(const Schematic& s);  // Schematic.rotate: 90 degrees counter-clockwise
+
 struct SpawnGroupDef {
     int16_t type; int begin, end, spacing, amount, max;
     float scaling, shields, shieldScaling;
@@ -319,6 +328,8 @@ public:
     bool canQueueBuild(int tx, int ty, int16_t block, uint8_t rotation);
     bool queuePlan(int tx, int ty, int16_t block, uint8_t rotation, bool breaking);
     int queueArea(int x0, int y0, int x1, int y1);  // lot 5: area demolition
+    Schematic copySchematic(int x0, int y0, int x1, int y1);  // Schematics.create: player blocks in the area
+    int queueSchematic(const Schematic& s, int cx, int cy);   // centred on (cx, cy); returns plans queued
     bool canMine(const Unit& u, int tileIdx);
 
     float buildRange = 220.f;      // Vars.buildingRange

@@ -7,6 +7,8 @@
 #include "gfx_quad.hpp"
 #include "save.hpp"
 #include "sprites_gen.hpp"
+#include "ui_gen.hpp"
+using namespace mdt::ui;
 
 namespace mdt {
 
@@ -21,16 +23,20 @@ static const uint32_t kRed = 0xe55454ff;      // Pal.remove
 static const float kZoom = 2.f;               // screen pixels per world unit (16 px per tile)
 
 // A raised face for touch targets; the accent edge identifies the active choice.
+// Styles.defaultt: Tex.button, Tex.buttonOver when focused (gold rim), dimmed when disabled
 static void choiceFace(float x, float y, float w, float h, bool active, bool enabled = true) {
-    gfx::rect(x, y, w, h, active ? 0x514a3aff : enabled ? 0x35373aff : 0x26282aff);
-    gfx::rect(x, y + h - 2, w, 2, active ? kAccent : 0x505357ff);
+    gfx::nine(active ? NINE_BUTTON_OVER : NINE_BUTTON, x, y, w, h, enabled ? 0xffffffff : 0xffffff80);
 }
 
+// BaseDialog title: accent text over a 2 px accent line (cont.image().color(Pal.accent))
 static void panelHeader(const std::string& title, float y) {
-    gfx::rect(0, y, 320, 28, kPanel);
-    gfx::rect(8, y + 25, 304, 1, 0x626366ff);
+    gfx::rect(0, y, 320, 28, 0x000000ff);
+    gfx::rect(8, y + 25, 304, 2, kAccent);
     gfx::text(12, y + 2, 0.59f, kAccent, title.c_str());
 }
+
+// Tex.pane: black at 60 % with a grey rim
+static void pane(float x, float y, float w, float h) { gfx::nine(NINE_PANE, x, y, w, h); }
 
 // ---------------------------------------------------------------- language
 void Lang::load(const std::string& c) {
@@ -915,8 +921,7 @@ static std::string fmtRate(float perTick) {
 void App::drawInspect(const Building& b) {
     const BlockDef& d = b.def();
     StatusInfo st = game.status(b);
-    gfx::rect(0, 166, 320, 45, kPanel);
-    gfx::rect(3, 168, 35, 39, 0x343639ff);
+    pane(0, 166, 320, 45);
     if (d.sprIcon >= 0) gfx::sprite(d.sprIcon, 21, 186);
     float hp = std::clamp(b.health / std::fmax(1.f, d.health), 0.f, 1.f);
     gfx::rect(4, 205, 33, 3, kPanelLight);
@@ -1488,7 +1493,7 @@ static std::string fmtTime(float ticks) {
 void App::drawHud() {
     Game& g = game;
     // wave panel, like the desktop HUD's top-left wave box
-    gfx::rect(0, 0, 150, 30, 0x000000a0);
+    gfx::nine(NINE_WAVEPANE, 0, 0, 150, 30);  // HudFragment wave table: Tex.wavepane
     if (g.winWave > 0) std::snprintf(buf, sizeof buf, "%s %d/%d", lang.ui("wave").c_str(), g.wave, g.winWave);
     else std::snprintf(buf, sizeof buf, "%s %d", lang.ui("wave").c_str(), g.wave);
     gfx::text(4, 2, 0.5f, kAccent, buf);
@@ -1530,7 +1535,7 @@ void App::drawHud() {
 
 void App::drawBottom() {
     Game& g = game;
-    gfx::begin(gfx::Bottom, 0x1a1a1aff);
+    gfx::begin(gfx::Bottom, 0x000000ff);  // dialogs on Styles.black
     if (screen == Screen::Pause) {
         const char* items[3] = {"resume", "savequit", "quit"};
         panelHeader(lang.ui("paused"), 3);
@@ -1558,10 +1563,10 @@ void App::drawBottom() {
         return;
     }
     // top bar: wave + next wave button (HudFragment "skip wave")
-    gfx::rect(0, 0, 320, 20, kPanel);
+    gfx::nine(NINE_WAVEPANE, 0, 0, 320, 20);
     std::snprintf(buf, sizeof buf, "%s  %s %d", lang.sectorName(g.sector).c_str(), lang.ui("wave").c_str(), g.wave);
     gfx::text(4, 3, 0.42f, kAccent, buf);
-    gfx::rect(238, 1, 80, 18, kPanelLight);
+    choiceFace(238, 1, 80, 18, false);
     gfx::text(278, 3, 0.4f, 0xffffffff, lang.ui("nextwave").c_str(), 1);
 
     // core items (CoreItemsDisplay): 16 px item icons, drawn 1:1
@@ -1584,17 +1589,17 @@ void App::drawBottom() {
     int margin = page.margin();
     int tw = (320 - 2 * margin) / std::max(1, (int)cats.size());
     if (margin) {
-        gfx::rect(0, kTabY, margin - 1, kTabH, kPanel);
+        choiceFace(0, kTabY, margin - 1, kTabH, false);
         gfx::text(margin / 2, kTabY + 5, 0.50f, kAccent, "<", 1);
-        gfx::rect(321 - margin, kTabY, margin - 1, kTabH, kPanel);
+        choiceFace(321 - margin, kTabY, margin - 1, kTabH, false);
         std::snprintf(buf, sizeof buf, "%d/%d >", page.page + 1, page.pages);
         gfx::text(320 - margin / 2, kTabY + 5, 0.40f, kAccent, buf, 1);
     }
     for (size_t i = 0; i < cats.size(); i++) {
         float x = margin + i * tw;
         bool sel = cats[i] == category;
-        gfx::rect(x + 1, kTabY, tw - 2, kTabH, sel ? kPanelLight : kPanel);
-        if (sel) gfx::rect(x + 1, kTabY + kTabH - 2, tw - 2, 2, kAccent);
+        // PlacementFragment category buttons: Styles.clearTogglei, checked = Tex.flatDown (gold rim)
+        if (sel) gfx::nine(NINE_FLAT_DOWN_BASE, x + 1, kTabY, tw - 2, kTabH);
         auto list = blocksIn(cats[i]);
         if (!list.empty() && kBlocks[list[0]].sprIcon >= 0)
             gfx::sprite(kBlocks[list[0]].sprIcon + 1, x + tw / 2.f, kTabY + (kTabH - 2) / 2.f);
@@ -1643,7 +1648,8 @@ void App::drawBottom() {
         bool afford = c != nullptr;
         for (int r = 0; r < d.nreq && c; r++) if (c->items.amount[d.req[r].item] < d.req[r].amount) afford = false;
         bool sel = (int)i == selIndex && mode == Mode::Build;
-        choiceFace(x, y, kCellW - 4, kCellH - 3, sel, afford);
+        // block buttons: Styles.selecti, the selected one framed by Tex.buttonSelect
+        if (sel) gfx::nine(NINE_BUTTON_SELECT, x, y, kCellW - 4, kCellH - 3);
         if (d.sprIcon >= 0)
             gfx::sprite(d.sprIcon, x + (kCellW - 4) / 2.f, y + (kCellH - 3) / 2.f, 0, 1, 1,
                         afford ? 0xffffffff : 0x9a9a9aff, afford ? 0 : 0.55f);  // Pal.gray tint when unaffordable
@@ -1657,7 +1663,7 @@ void App::drawBottom() {
     if (!list.empty()) {
         int blk = list[selIndex];
         const BlockDef& d = kBlocks[blk];
-        gfx::rect(0, kInfoY, 320, 45, kPanel);
+        pane(0, kInfoY, 320, 45);
         if (d.sprIcon >= 0) gfx::sprite(d.sprIcon, 21, kInfoY + 22);
         gfx::text(42, kInfoY + 2, 0.45f, kAccent, lang.blockName(blk).c_str());
         gfx::text(316, kInfoY + 3, 0.38f, kGray, (lang.code == "fr" ? kCategoryFr : kCategoryEn)[category], 2);
@@ -1677,14 +1683,14 @@ void App::drawBottom() {
     const char* modes[4] = {"build", "break", "mine", "rotate"};
     for (int i = 0; i < 4; i++) {
         bool sel = i < 3 && (int)mode == i;
-        gfx::rect(i * 80 + 1, 213, 78, 26, sel ? kPanelLight : kPanel);
-        if (sel) gfx::rect(i * 80 + 1, 237, 78, 2, i == 1 ? kRed : kAccent);
+        // Styles.defaultt buttons; demolition uses Tex.buttonRed like the break button of the mobile HUD
+        gfx::nine(sel ? (i == 1 ? NINE_BUTTON_RED : NINE_BUTTON_OVER) : NINE_BUTTON, i * 80 + 1, 213, 78, 26);
         if (i == 3) {
             gfx::text(i * 80 + 32, 219, 0.45f, 0xffffffff, "X", 1);
             float cx = i * 80 + 56, cy = 226, r = rotation * 1.5707963f;
             gfx::line(cx, cy, cx + std::cos(r) * 9, cy - std::sin(r) * 9, 2.5f, kAccent);
         } else {
-            gfx::text(i * 80 + 40, 219, 0.45f, 0xffffffff, lang.ui(modes[i]).c_str(), 1);
+            gfx::text(i * 80 + 40, 219, 0.40f, sel ? kAccent : 0xffffffff, lang.ui(modes[i]).c_str(), 1);
         }
     }
 }
@@ -1705,7 +1711,7 @@ void App::drawMenu() {
     gfx::text(200, 214, 0.38f, kGray, "github.com/Anuken/Mindustry  -  GPLv3", 1);
     if (toastTime > 0) gfx::text(200, 190, 0.45f, kRed, toast.c_str(), 1);
 
-    gfx::begin(gfx::Bottom, 0x1a1a1aff);
+    gfx::begin(gfx::Bottom, 0x000000ff);  // dialogs on Styles.black
     panelHeader(lang.ui("sectors"), 1);
     for (int i = 0; i <= SECTOR_COUNT; i++) {
         float y = 34 + i * 34;

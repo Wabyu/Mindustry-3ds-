@@ -14,8 +14,15 @@ void begin(Screen s, uint32_t clear);
 void sprite(int id, float x, float y, float rot = 0, float sx = 1, float sy = 1, uint32_t color = 0xffffffff, float blend = 0);
 void rect(float x, float y, float w, float h, uint32_t color);
 void line(float x0, float y0, float x1, float y1, float width, uint32_t color);
-void text(float x, float y, float scale, uint32_t color, const char* str, int align = 0);  // align: 0 left, 1 centre, 2 right
+// text in Mindustry's font (font.cpp, atlas glyphs); align: 0 left, 1 centre, 2 right
+void text(float x, float y, float scale, uint32_t color, const char* str, int align = 0);
 float textWidth(const char* str, float scale);
+float lineHeight(float scale);
+// system font, for characters outside the rasterised set (backends)
+void sysText(float x, float y, float scale, uint32_t color, const char* str, int align = 0);
+float sysTextWidth(const char* str, float scale);
+// Mindustry Tex 9-patch drawable (mdt::ui::Nine) stretched over a rectangle
+void nine(int which, float x, float y, float w, float h, uint32_t color = 0xffffffff);
 int spriteW(int id);
 int spriteH(int id);
 

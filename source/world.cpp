@@ -189,6 +189,41 @@ int Game::queueArea(int x0, int y0, int x1, int y1) {
     return n;
 }
 
+Schematic Game::copySchematic(int x0, int y0, int x1, int y1) {
+    if (x0 > x1) std::swap(x0, x1);
+    if (y0 > y1) std::swap(y0, y1);
+    Schematic s; s.w = x1 - x0 + 1; s.h = y1 - y0 + 1;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            Building* b = buildAt(x, y);
+            if (!b || b->tx != x || b->ty != y || b->team != TeamSharded || b->constructing) continue;
+            const BlockDef& d = b->def();
+            if (!d.buildable || d.type == BType::Core) continue;
+            s.tiles.push_back({(int16_t)(x - x0), (int16_t)(y - y0), b->block, (uint8_t)(d.rotate ? b->rotation : 0)});
+        }
+    return s;
+}
+
+// a block of size s at (tx, ty) covers tx - o .. tx - o + s - 1 with o = (s - 1) / 2; a quarter turn
+// counter-clockwise maps the w x h area to h x w and (x, y) -> (h - 1 - y, x)
+Schematic rotateSchematic(const Schematic& s) {
+    Schematic r; r.w = s.h; r.h = s.w;
+    for (auto& t : s.tiles) {
+        const BlockDef& d = kBlocks[t.block];
+        int sz = d.size, o = (sz - 1) / 2;
+        int16_t nx = (int16_t)(s.h - t.dy - sz + 2 * o), ny = t.dx;
+        r.tiles.push_back({nx, ny, t.block, (uint8_t)(d.rotate ? (t.rotation + 1) & 3 : 0)});
+    }
+    return r;
+}
+
+int Game::queueSchematic(const Schematic& s, int cx, int cy) {
+    int x0 = cx - s.w / 2, y0 = cy - s.h / 2, n = 0;
+    for (auto& t : s.tiles)
+        if (queuePlan(x0 + t.dx, y0 + t.dy, t.block, t.rotation, false)) n++;
+    return n;
+}
+
 bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t team, bool allowReplace) {
     (void)rotation;
     const BlockDef& d = kBlocks[block];

@@ -58,7 +58,7 @@ void line(float x0, float y0, float x1, float y1, float width, uint32_t c) {
     C2D_DrawLine(x0, y0, k, x1, y1, k, width, 0.5f);
 }
 
-void text(float x, float y, float scale, uint32_t c, const char* str, int align) {
+void sysText(float x, float y, float scale, uint32_t c, const char* str, int align) {
     C2D_Text t;
     C2D_TextParse(&t, textBuf, str);
     C2D_TextOptimize(&t);
@@ -66,7 +66,7 @@ void text(float x, float y, float scale, uint32_t c, const char* str, int align)
     C2D_DrawText(&t, flags, x, y, 0.5f, scale, scale, col(c));
 }
 
-float textWidth(const char* str, float scale) {
+float sysTextWidth(const char* str, float scale) {
     C2D_Text t;
     C2D_TextParse(&t, textBuf, str);
     float w = 0, h = 0;

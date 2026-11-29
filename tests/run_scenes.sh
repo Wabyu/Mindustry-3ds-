@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 [ -n "$SKIP_ATLAS" ] || TEX3DS=${TEX3DS:-tex3ds} sh tools/atlas_debug.sh
 mkdir -p build/host build/scenes build/scenes-nosnap
 ${CXX:-g++} -std=gnu++17 -O2 -Isource -Ibuild/gen source/world.cpp source/sim.cpp source/units.cpp source/defense.cpp source/save.cpp \
-  source/app.cpp build/gen/content_gen.cpp tests/gfx_host.cpp tests/control_scenes.cpp -o build/host/control_scenes
+  source/app.cpp source/font.cpp build/gen/content_gen.cpp tests/gfx_host.cpp tests/control_scenes.cpp -o build/host/control_scenes
 ./build/host/control_scenes romfs build/scenes
 ./build/host/control_scenes romfs build/scenes-nosnap nosnap
 python3 tools/render_shots.py build/scenes build/gfx build/gen >/dev/null

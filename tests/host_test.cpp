@@ -1367,6 +1367,38 @@ static void testLot5() {
     CHECK(n == 6 && again == 0 && coreBreak == 0, "area demolition queued %d blocks (5 walls + 1 belt), no duplicate, core excluded", n);
 }
 
+static void testSchematics() {
+    Game g; arena(g, 40, 30);
+    Building* c = g.core(TeamSharded);
+    c->items.add(I_copper, 1000); c->items.add(I_lead, 1000);
+    for (int x = 5; x <= 7; x++) g.addBuilding(B_conveyor, x, 5, TeamSharded, 0);
+    g.addBuilding(B_router, 8, 5, TeamSharded, 0);
+    g.addBuilding(B_container, 5, 6, TeamSharded, 0);  // 2x2: 5..6 x 6..7
+    Schematic s = g.copySchematic(5, 5, 8, 7);
+    CHECK(s.w == 4 && s.h == 3 && s.tiles.size() == 5, "schematic copy: 4 x 3, %d blocks", (int)s.tiles.size());
+    Schematic r = s;
+    for (int k = 0; k < 4; k++) r = rotateSchematic(r);
+    bool same = r.w == s.w && r.h == s.h && r.tiles.size() == s.tiles.size();
+    for (size_t i = 0; same && i < s.tiles.size(); i++)
+        same = r.tiles[i].dx == s.tiles[i].dx && r.tiles[i].dy == s.tiles[i].dy && r.tiles[i].rotation == s.tiles[i].rotation;
+    CHECK(same, "four quarter turns give the schematic back");
+    Schematic q = rotateSchematic(s);
+    // a pasted, rotated schematic must keep every footprint inside its w x h area and not overlap
+    int n = g.queueSchematic(q, 25, 15);
+    std::vector<int> cover(40 * 30, 0); bool inside = true, overlap = false;
+    int x0 = 25 - q.w / 2, y0 = 15 - q.h / 2;
+    for (auto& p : g.plans) {
+        int a0, b0, a1, b1; g.linkedTiles(p.block, p.tx, p.ty, a0, b0, a1, b1);
+        for (int y = b0; y <= b1; y++) for (int x = a0; x <= a1; x++) {
+            if (x < x0 || y < y0 || x >= x0 + q.w || y >= y0 + q.h) inside = false;
+            if (cover[y * 40 + x]++) overlap = true;
+        }
+    }
+    bool rotated = true;
+    for (auto& p : g.plans) if (p.block == B_conveyor && p.rotation != 1) rotated = false;
+    CHECK(n == 5 && inside && !overlap && rotated, "rotated paste: %d plans inside the 3 x 4 area, no overlap, belts turned up", n);
+}
+
 int main(int argc, char** argv) {
     testGroundRallyPath();
     testUnitFactories();
@@ -1400,6 +1432,7 @@ int main(int argc, char** argv) {
     testLot3Fires();
     testLot4b();
     testLot5();
+    testSchematics();
     testPlanFootprints();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;

@@ -1,0 +1,25 @@
+# Interface : direction artistique de Mindustry
+
+Demande du 29/11/2026 : l'interface doit coller à la DA de Mindustry v146 tout en restant pratique sur 3DS XL.
+
+## Ce qui vient de l'original
+
+| Élément | Source v146 | Sur 3DS |
+|---|---|---|
+| Police | `core/assets/fonts/font.woff` | pixellisée par `tools/build_assets.py` en 8, 10, 12, 14, 18 et 24 px dans l'atlas ; jeu de caractères : ASCII, toutes les lettres des bundles fr/en/de/es/it et des textes de l'interface. Le japonais garde la police système (repli automatique, `gfx::sysText`) |
+| Boutons | `Tex.button` / `button-over` (bord or, élément actif) / `button-red` (démolition) — `Styles.defaultt` | 9-patch officiels, coupés selon leurs repères et réduits de moitié comme les sprites du monde (coins à 45° de 6 px) |
+| Panneaux | `Tex.pane` (noir 60 %, bord gris), `Tex.wavepane` (panneau de vague du HUD) | fiche du bloc, barre du haut, panneau de vague de l'écran supérieur |
+| Palette de construction | `PlacementFragment` : catégories `Styles.clearTogglei` (cochée = `Tex.flatDown`), blocs `Styles.selecti` (choisi = `Tex.buttonSelect`) | onglet actif et bloc choisi encadrés d'or, icônes sans fond, grisées si trop chères |
+| Dialogues | `BaseDialog` : titre en `Pal.accent` sur une ligne or, fond noir | menu des secteurs, pause, écran du bas sur fond noir |
+
+`source/font.cpp` regroupe le texte et les 9-patch. Il est commun à la version console (citro2d) et à l'enregistreur PC (`tests/gfx_host.cpp`), si bien que les captures PC montrent exactement les mêmes glyphes que la console. `tools/host_shots.sh` compile et rend une scène hôte.
+
+Planche : `docs/captures/interfaces_da.png` (rendu PC avec le vrai atlas, pas une capture console).
+
+## À vérifier sur console
+- Lisibilité du texte de 8 et 10 px sur l'écran inférieur de la 3DS XL.
+- FPS du menu pause : l'atlas tient maintenant sur deux feuilles (les glyphes en débordent), d'où un changement de texture de plus par image au maximum.
+
+## Suite
+- Disposition plus proche du HUD Mindustry : barre de ressources du noyau en haut à gauche de l'écran supérieur, boutons de mode en icônes.
+- Base de données des blocs (`database`) et interface des schémas. Le moteur des schémas est prêt : `copySchematic`, `rotateSchematic`, `queueSchematic`, tous testés.

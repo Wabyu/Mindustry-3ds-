@@ -425,8 +425,12 @@ void App::updateGame(const Input& in, float delta) {
             breakX1 = cx; breakY1 = cy;
             breakDragging = true;
         } else if (in.down & KA) {
-            if (!game.queuePlan(cx, cy, (int16_t)selectedBlock(), rotation, false)) { toast = lang.ui("invalid"); toastTime = 60; }
-            lastPlaceX = cx; lastPlaceY = cy;
+            if (game.queuePlan(cx, cy, (int16_t)selectedBlock(), rotation, false)) {
+                lastPlaceX = cx; lastPlaceY = cy;
+            } else {
+                toast = lang.ui("invalid"); toastTime = 60;
+                lastPlaceX = lastPlaceY = -9999;
+            }
         } else if (lastPlaceX != -9999 && (cx != lastPlaceX || cy != lastPlaceY)) {
             // L trace: the cursor path from the last cell, along x then y, one cell per step;
             // blocks larger than a tile are spaced by their size (Placement line spacing)
@@ -1364,7 +1368,7 @@ void App::drawWorld() {
         if (p.breaking) { gfx::rectLine(sx - w / 2, sy - w / 2, w, w, 1.5f, kRed); continue; }
         // BuildPlan preview: the block as it will look (conveyor curves included), lightly
         // accent-tinted like Mindustry's plan shader; outline only for non-belt blocks
-        drawBlock(p.block, sx, sy, d.rotate ? p.rotation : 0, nullptr, 0xffd37fd0, 0.25f, p.tx, p.ty);
+        drawBlock(p.block, sx, sy, d.rotate ? p.rotation : 0, nullptr, 0xffd37f88, 0.25f, p.tx, p.ty);
         if (d.type != BType::Conveyor) gfx::rectLine(sx - w / 2, sy - w / 2, w, w, 1, 0xffd37f90);
     }
     // configuration / hover overlays: laser range, links, candidates (PowerNode.drawConfigure)
@@ -1444,9 +1448,10 @@ void App::drawWorld() {
             const BlockDef& d = kBlocks[blk];
             float off = d.size % 2 == 0 ? tilesize / 2 : 0;
             worldToScreen(*this, cx * tilesize + off, cy * tilesize + off, sx, sy);
-            bool ok = g.validPlace((int16_t)blk, cx, cy, rotation, TeamSharded);
+            bool ok = g.canQueueBuild(cx, cy, (int16_t)blk, rotation);
             float w = d.size * tilesize * kZoom;
-            drawBlock(blk, sx, sy, d.rotate ? rotation : 0, nullptr, ok ? 0xffffffa0 : 0xe55454a0, ok ? 0 : 0.5f, cx, cy);
+            if (ok) drawBlock(blk, sx, sy, d.rotate ? rotation : 0, nullptr, 0xffffffa0, 0, cx, cy);
+            gfx::rectLine(sx - w / 2 - 2, sy - w / 2 - 2, w + 4, w + 4, 3.f, 0x252525dc);
             gfx::rectLine(sx - w / 2 - 1, sy - w / 2 - 1, w + 2, w + 2, 1.5f, ok ? kAccent : kRed);
             if (d.rotate) {
                 float r = rotation * 1.5707963f;

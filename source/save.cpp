@@ -249,11 +249,31 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         }
     }
     uint16_t np = in.get<uint16_t>();
+    // Older saves could queue intersecting plans. Keep the first compatible
+    // footprint in queue order and give a construction already on the map priority.
+    std::vector<bool> reserved(np ? n : 0);
     for (int i = 0; i < np && in.ok; i++) {
         BuildPlan p;
         p.tx = in.get<int16_t>(); p.ty = in.get<int16_t>(); p.block = (int16_t)mapId(in.get<int16_t>()); p.rotation = in.get<uint8_t>(); p.breaking = in.get<uint8_t>() != 0;
         if (p.block < 0) return false;
+        int x0, y0, x1, y1;
+        ng.linkedTiles(p.block, p.tx, p.ty, x0, y0, x1, y1);
+        if (x0 < 0 || y0 < 0 || x1 >= ng.width || y1 >= ng.height) continue;
+        bool overlap = false;
+        for (int y = y0; y <= y1 && !overlap; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                const Building* b = ng.buildAt(x, y);
+                if (reserved[y * ng.width + x] || (b && b->constructing &&
+                    (b->tx != p.tx || b->ty != p.ty || b->block != p.block))) {
+                    overlap = true;
+                    break;
+                }
+            }
+        }
+        if (overlap) continue;
         ng.plans.push_back(p);
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) reserved[y * ng.width + x] = true;
     }
     for (int i = 0; i < ITEM_COUNT; i++) ng.itemsDelivered[i] = in.get<int32_t>();
     if (version >= 4) {

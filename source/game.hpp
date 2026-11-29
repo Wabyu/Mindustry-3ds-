@@ -316,6 +316,7 @@ public:
     void updatePlayer(float delta, float moveX, float moveY);
     void updateBuilder(Unit& u, float delta);
     void updateMining(Unit& u, float delta);
+    bool canQueueBuild(int tx, int ty, int16_t block, uint8_t rotation);
     bool queuePlan(int tx, int ty, int16_t block, uint8_t rotation, bool breaking);
     int queueArea(int x0, int y0, int x1, int y1);  // lot 5: area demolition
     bool canMine(const Unit& u, int tileIdx);

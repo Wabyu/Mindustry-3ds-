@@ -383,6 +383,31 @@ int main(int argc, char** argv) {
         ui.frame(tap, 1);
         if (!factory.factorySelected || factoryPlan(factory).unit != U_flare) return 1;
     }
+    {
+        App ui;
+        ui.init();
+        ui.screen = Screen::Game;
+        Game& g = ui.game;
+        emptyMap(g, 32, 32, B_snow);
+        g.addBuilding(B_core_shard, 12, 12, TeamSharded, 0);
+        ui.camX = ui.camY = 12 * tilesize;
+        ui.category = kBlocks[B_vault].category;
+        auto blocks = ui.blocksIn(ui.category);
+        ui.selected[ui.category] = std::find(blocks.begin(), blocks.end(), B_vault) - blocks.begin();
+        ui.cursorDX = 4;
+        platform::Input place;
+        place.down = place.held = platform::KA;
+        ui.frame(place, 1);
+        if (g.plans.size() != 1) return 1;
+        ui.cursorDX = 6;
+        ui.frame(place, 1);
+        if (g.plans.size() != 1) return 1;
+        record(ui, "vault_overlap_on_snow");
+        ui.cursorDX = 7;
+        ui.frame(place, 1);
+        if (g.plans.size() != 2) return 1;
+        record(ui, "vaults_edge_to_edge");
+    }
     std::printf("scenes written to %s\n", outDir.c_str());
     return 0;
 }

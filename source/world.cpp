@@ -190,7 +190,7 @@ int Game::queueArea(int x0, int y0, int x1, int y1) {
 }
 
 bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t team, bool allowReplace) {
-    (void)rotation; (void)team;
+    (void)rotation;
     const BlockDef& d = kBlocks[block];
     int x0, y0, x1, y1;
     linkedTiles(block, tx, ty, x0, y0, x1, y1);
@@ -205,7 +205,7 @@ bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t t
                 Building& o = builds[t->build];
                 // replacing a conveyor with another of the same size (rotation change / upgrade)
                 // Block.canReplace: another block of the same group (BlockGroup) and size
-                bool repl = allowReplace && o.def().size == d.size && o.tx == tx && o.ty == ty && (o.block != block || d.type == BType::Conveyor) &&
+                bool repl = allowReplace && o.team == team && o.def().size == d.size && o.tx == tx && o.ty == ty && (o.block != block || d.type == BType::Conveyor) &&
                             !o.constructing && blockGroup(o.def().type) != 0 && blockGroup(o.def().type) == blockGroup(d.type);
                 if (!repl) return false;
             }

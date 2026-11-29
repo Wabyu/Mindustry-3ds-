@@ -1312,6 +1312,34 @@ static void testLot4b() {
     CHECK(!h.builds[wall].alive || h.builds[wall].health < hp0, "horizon bombed the graphite press (factory flag) it flew over");
 }
 
+static void testPlanFootprints() {
+    Game g; arena(g, 32, 24);
+    CHECK(g.queuePlan(10, 10, B_vault, 0, false), "an unfunded vault reserves its 3x3 footprint");
+    for (const auto& pos : {std::make_pair(12, 10), {10, 8}, {12, 12}, {8, 8}}) {
+        CHECK(!g.canQueueBuild(pos.first, pos.second, B_vault, 0) &&
+              !g.queuePlan(pos.first, pos.second, B_vault, 0, false),
+              "vault overlapping at %d,%d is refused by preview and placement", pos.first, pos.second);
+    }
+    CHECK(!g.queuePlan(8, 8, B_container, 0, false) && g.plans.size() == 1,
+          "2x2 container touching one occupied corner is refused without losing the original");
+    CHECK(g.queuePlan(12, 9, B_container, 0, false) && g.plans.size() == 2,
+          "a 2x2 container can stand flush against a 3x3 vault");
+    CHECK(!g.queuePlan(10, 10, B_container, 0, false) && g.plans.front().block == B_vault,
+          "a different footprint at the same anchor preserves the queued vault");
+    CHECK(g.queuePlan(11, 11, 0, 0, true) && g.plans.size() == 1 && g.plans.front().block == B_container,
+          "cancelling from a footprint corner removes only the intended plan");
+    g.plans.push_back({13, 10, B_vault, 0, false}); // produced by older versions
+    g.plans.push_back({20, 10, B_vault, 0, false});
+    Game h;
+    CHECK(loadGame(h, saveGame(g)) && h.plans.size() == 2 && h.plans[0].block == B_container && h.plans[1].tx == 20,
+          "loading a legacy overlap retains the earlier footprint and its independent neighbour");
+    int id = g.addBuilding(B_vault, 13, 10, TeamSharded, 0);
+    g.builds[id].constructing = true; g.builds[id].buildProgress = 0.375f;
+    CHECK(loadGame(h, saveGame(g)) && h.plans.size() == 2 && h.plans[0].block == B_vault &&
+          h.buildAt(13, 10) && h.buildAt(13, 10)->buildProgress == 0.375f,
+          "an existing construction keeps its plan and progress ahead of an overlapping legacy ghost");
+}
+
 static void testLot5() {
     // L trace: along x then y, one cell per step
     auto path = linePath(2, 2, 5, 4);
@@ -1372,6 +1400,7 @@ int main(int argc, char** argv) {
     testLot3Fires();
     testLot4b();
     testLot5();
+    testPlanFootprints();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

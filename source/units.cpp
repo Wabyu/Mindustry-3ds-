@@ -666,26 +666,57 @@ void Game::updateMining(Unit& u, float delta) {
     }
 }
 
+bool Game::canQueueBuild(int tx, int ty, int16_t block, uint8_t rotation) {
+    if (block <= 0 || block >= BLOCK_COUNT || !kBlocks[block].buildable) return false;
+    int x0, y0, x1, y1;
+    linkedTiles(block, tx, ty, x0, y0, x1, y1);
+    for (const BuildPlan& p : plans) {
+        // Editing a plan in place may change its rotation or replace its block.
+        if (p.tx == tx && p.ty == ty && kBlocks[p.block].size == kBlocks[block].size) continue;
+        int px0, py0, px1, py1;
+        linkedTiles(p.block, p.tx, p.ty, px0, py0, px1, py1);
+        if (x0 <= px1 && px0 <= x1 && y0 <= py1 && py0 <= y1) return false;
+    }
+    const Building* b = buildAt(tx, ty);
+    if (b && b->team == TeamSharded && b->tx == tx && b->ty == ty && b->block == block)
+        return !b->deconstructing;
+    return validPlace(block, tx, ty, rotation, TeamSharded);
+}
+
 bool Game::queuePlan(int tx, int ty, int16_t block, uint8_t rotation, bool breaking) {
-    for (auto it = plans.begin(); it != plans.end(); ++it)
-        if (it->tx == tx && it->ty == ty) { plans.erase(it); break; }
+    Building* b = buildAt(tx, ty);
+    if (breaking && !b) {
+        // Cancel an unstarted plan from any tile in its footprint.
+        for (auto it = plans.begin(); it != plans.end(); ++it) {
+            int x0, y0, x1, y1;
+            linkedTiles(it->block, it->tx, it->ty, x0, y0, x1, y1);
+            if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) {
+                plans.erase(it);
+                return true;
+            }
+        }
+        return false;
+    }
     if (breaking) {
-        int bi = buildIndexAt(tx, ty);
-        if (bi < 0 || builds[bi].team != TeamSharded || builds[bi].def().type == BType::Core) return false;
-        plans.push_back({builds[bi].tx, builds[bi].ty, builds[bi].block, builds[bi].rotation, true});
-        return true;
+        if (b->team != TeamSharded || b->def().type == BType::Core) return false;
+        tx = b->tx; ty = b->ty; block = b->block; rotation = b->rotation;
+    } else if (!canQueueBuild(tx, ty, block, rotation)) {
+        return false;
     }
-    if (block <= 0 || !kBlocks[block].buildable) return false;
-    // Same block already there (built or under construction): Block.quickRotate changes the
-    // rotation in place, free of charge, keeping items and construction progress.
-    Building* ex = buildAt(tx, ty);
-    if (ex && ex->block == block && ex->tx == tx && ex->ty == ty) {
-        if (kBlocks[block].rotate && ex->rotation != rotation) { ex->rotation = rotation; refreshAround(ex->id); }
-        if (ex->constructing && !ex->deconstructing) plans.push_back({tx, ty, block, rotation, false});
-        return true;
+
+    auto existing = std::find_if(plans.begin(), plans.end(), [&](const BuildPlan& p) {
+        return p.tx == tx && p.ty == ty;
+    });
+    if (!breaking && b && b->block == block && b->tx == tx && b->ty == ty) {
+        if (kBlocks[block].rotate && b->rotation != rotation) { b->rotation = rotation; refreshAround(b->id); }
+        if (!b->constructing) {
+            if (existing != plans.end()) plans.erase(existing);
+            return true;
+        }
     }
-    if (!validPlace(block, tx, ty, rotation, TeamSharded)) return false;
-    plans.push_back({tx, ty, block, rotation, false});
+    BuildPlan next{tx, ty, block, rotation, breaking};
+    if (existing != plans.end()) *existing = next;
+    else plans.push_back(next);
     return true;
 }
 

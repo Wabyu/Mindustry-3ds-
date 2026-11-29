@@ -29,3 +29,5 @@ Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dan
 Suite : fin du lot 5 (schémas, minimap, catalogue), puis lot 6 (progression).
 
 **Interfaces tactiles.** Les plans de l’usine affichent leurs ingrédients. La fiche d’inspection porte une jauge de vie sous l’icône du bâtiment. Dans le menu pause, toucher la ligne d’autosauvegarde ou appuyer sur X change son intervalle. [Aperçu des écrans rendu sur PC](captures/interfaces_tactiles.png).
+
+**Placement des grands blocs.** Un plan réserve toutes ses cases, même avant l’arrivée des matériaux. Un contour rouge signale un emplacement refusé. B sur une case du plan annule un chantier en attente. Au chargement d’une ancienne partie, les chantiers entamés sont prioritaires, puis le premier plan compatible dans l’ordre de la file.

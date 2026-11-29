@@ -503,13 +503,20 @@ void Game::updateUnits(float delta) {
         for (size_t j = i + 1; j < units.size(); j++) {
             Unit& b = units[j];
             if (!b.alive || a.def().flying != b.def().flying) continue;
+            bool alliedGround = a.team == TeamSharded && b.team == TeamSharded && !a.def().flying;
+            bool movingA = alliedGround && a.rallyTile >= 0;
+            bool movingB = alliedGround && b.rallyTile >= 0;
+            if (movingA && movingB) continue;  // do not push a squad sideways out of a narrow passage
             float dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+            if (alliedGround && !movingA && !movingB && d2 <= 0.0001f) {
+                dx = 0.02f; d2 = dx * dx;  // allow units that arrived at the same point to spread
+            }
             float r = (a.def().hitSize + b.def().hitSize) * 0.5f;
             if (d2 < r * r && d2 > 0.0001f) {
                 float d = std::sqrt(d2), push = (r - d) * 0.25f;
                 float px = dx / d * push, py = dy / d * push;
-                if (!a.isPlayer && (a.def().flying || !groundBlocked(*this, a.x - px, a.y - py, a.def().hitSize * 0.33f))) { a.x -= px; a.y -= py; }
-                if (!b.isPlayer && (b.def().flying || !groundBlocked(*this, b.x + px, b.y + py, b.def().hitSize * 0.33f))) { b.x += px; b.y += py; }
+                if (!movingA && !a.isPlayer && (a.def().flying || !groundBlocked(*this, a.x - px, a.y - py, a.def().hitSize * 0.33f))) { a.x -= px; a.y -= py; }
+                if (!movingB && !b.isPlayer && (b.def().flying || !groundBlocked(*this, b.x + px, b.y + py, b.def().hitSize * 0.33f))) { b.x += px; b.y += py; }
             }
         }
     }

@@ -1222,6 +1222,16 @@ static void testGroundRallyPath() {
     for (int i = 0; i < 70; ++i) game.updateUnits(1);
     CHECK(game.units[flyer].rallyTile == -1 && game.units[flyer].y == 10 * tilesize,
           "air rally flies directly over the wall");
+    game.removeBuilding(game.buildAt(10, 3)->id, false);
+    game.units[unit].alive = false;
+    for (int y = 8; y < 12; ++y) for (int x = 5; x < 7; ++x) {
+        int ally = game.spawnUnit(U_dagger, TeamSharded, x * tilesize, y * tilesize);
+        game.units[ally].rallyTile = destination;
+    }
+    for (int i = 0; i < 900; ++i) game.updateUnits(1);
+    CHECK(std::all_of(game.units.begin(), game.units.end(), [](const Unit& ally) { return ally.rallyTile == -1; }),
+          "an eight-unit squad crosses a one-tile gap without getting wedged");
+
 }
 
 int main(int argc, char** argv) {

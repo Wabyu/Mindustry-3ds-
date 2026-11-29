@@ -33,5 +33,18 @@ Menu pause → « Base de données » (`DatabaseDialog`). L'écran du bas porte 
 
 Planche : `docs/captures/base_de_donnees.png`.
 
+## Minimap (étape 4)
+Bouton carte (`Icon.map`) dans la barre du haut de l'écran inférieur, à gauche de « Vague suiv. ». La carte remplace la palette (`MinimapFragment`) :
+- sols, minerais et murs aux couleurs moyennes de leurs sprites (`Block.mapColor`, calculées à la génération) ;
+- bâtiments aux couleurs d'équipe ;
+- unités en points ;
+- rectangle de la vue de l'écran du haut.
+
+Toucher un point y envoie le vaisseau du joueur ; le stick reprend la main. B ou le bouton carte referment.
+
+Pour l'Old 3DS, la carte est dessinée en segments horizontaux de même couleur. Ils sont recalculés une fois par seconde, seulement quand la carte est ouverte.
+
+Planche : `docs/captures/minimap.png`.
+
 ## Suite
-- Minimap tactile.
+- Lot 6 (progression).

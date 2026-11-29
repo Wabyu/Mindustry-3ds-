@@ -356,6 +356,59 @@ void App::updatePause(const Input& in) {
     if (choice == 3) { screen = Screen::Menu; loadCampaign(); }
 }
 
+// ---------------------------------------------------------------- minimap
+// Renderer.minimap: floor / ore / wall map colours, team colours for buildings, as horizontal runs
+void App::buildMinimap() {
+    Game& g = game;
+    miniRuns.clear();
+    if (g.width <= 0 || g.height <= 0) return;
+    const float W = 312, H = 185;  // area under the top bar, above the placement bar
+    miniScale = std::fmin(W / g.width, H / g.height);
+    int step = miniScale >= 1 ? 1 : (int)std::ceil(1.f / miniScale);  // tiles per sample when the map is larger
+    float cell = miniScale * step;
+    miniX0 = 4 + (W - g.width * miniScale) / 2;
+    miniY0 = 24 + H - (H - g.height * miniScale) / 2;  // screen y of map row 0 (y up)
+    static const uint32_t team[3] = {0x4d4e58, 0xffd37f, 0xf25555};
+    for (int ty = 0; ty < g.height; ty += step) {
+        int runStart = 0; uint32_t runColor = 0xffffffff;
+        auto flush = [&](int end) {
+            if (runColor == 0xffffffff || end <= runStart) return;
+            float x = miniX0 + runStart * miniScale, y = miniY0 - (ty + step) * miniScale;
+            miniRuns.push_back({(int16_t)std::floor(x), (int16_t)std::floor(y), (int16_t)std::ceil((end - runStart) * miniScale), runColor});
+        };
+        for (int tx = 0; tx < g.width; tx += step) {
+            const Tile& t = g.tiles[ty * g.width + tx];
+            uint32_t c;
+            if (t.build >= 0) c = team[g.builds[t.build].team % 3];
+            else if (t.env && kBlocks[t.env].type == BType::StaticWall) c = kBlocks[t.env].mapColor;
+            else if (t.ore) c = kBlocks[t.ore].mapColor;
+            else c = kBlocks[t.floor].mapColor;
+            if (c != runColor) { flush(tx); runStart = tx; runColor = c; }
+        }
+        flush(g.width);
+        (void)cell;
+    }
+}
+
+void App::drawMinimap() {
+    Game& g = game;
+    pane(2, 22, 316, 189);
+    for (auto& r : miniRuns) gfx::rect(r.x, r.y, r.w, std::fmax(1.f, std::ceil(miniScale * (miniScale >= 1 ? 1 : std::ceil(1.f / miniScale)))), (r.color << 8) | 0xff);
+    for (auto& u : g.units) {  // units: team-coloured dots
+        if (!u.alive) continue;
+        float x = miniX0 + u.x / tilesize * miniScale, y = miniY0 - u.y / tilesize * miniScale;
+        gfx::rect(x - 1, y - 1, 3, 3, u.isPlayer ? 0xffffffff : u.team == TeamCrux ? 0xf25555ff : 0xffd37fff);
+    }
+    // camera view of the top screen
+    float hw = gfx::TopW / 2.f / kZoom / tilesize * miniScale, hh = gfx::H / 2.f / kZoom / tilesize * miniScale;
+    float cx = miniX0 + camX / tilesize * miniScale, cy = miniY0 - camY / tilesize * miniScale;
+    gfx::rectLine(cx - hw, cy - hh, hw * 2, hh * 2, 1, 0xffffffc0);
+    if (g.autoX >= 0) {
+        float ax = miniX0 + g.autoX / tilesize * miniScale, ay = miniY0 - g.autoY / tilesize * miniScale;
+        gfx::rectLine(ax - 3, ay - 3, 6, 6, 1.5f, kAccent);
+    }
+}
+
 // ---------------------------------------------------------------- database
 // DatabaseDialog: one grid per content type; ContentInfoDialog on the top screen
 static const int kDbCols = 8, kDbCell = 38, kDbGridY = 52, kDbRows = 4;
@@ -569,6 +622,8 @@ void App::updateGame(const Input& in, float delta) {
     autosaveTimer += delta;
     if (autosaveMinutes > 0 && autosaveTimer > 60.f * 60.f * autosaveMinutes) { autosaveTimer = 0; saveCurrent(); }
 
+    if (minimap && (in.down & KB)) minimap = false;
+    if (minimap && (miniTimer -= delta) <= 0) { miniTimer = 60; buildMinimap(); }
     // camera follows the player (or the core while respawning)
     float tx = camX, ty = camY;
     if (game.player >= 0) { tx = game.units[game.player].x; ty = game.units[game.player].y; }
@@ -794,6 +849,15 @@ static FactoryCell factoryCell(int plan) {
 static constexpr FactoryCell groupCell{161, kGridY, 156};
 
 void App::touchUi(int x, int y) {
+    if (y < 20 && x >= 206 && x < 234) { minimap = !minimap; miniTimer = 0; return; }  // map button
+    if (minimap) {
+        // MinimapFragment: tap a point, the player's unit flies there
+        if (y >= 22 && y < 211 && miniScale > 0) {
+            game.autoX = (x - miniX0) / miniScale * tilesize;
+            game.autoY = (miniY0 - y) / miniScale * tilesize;
+        }
+        return;
+    }
     if (y < 20 && x > 236) {  // next wave
         if (game.wavesEnabled && !game.waves.empty()) { game.runWave(); game.wavetime = game.waveSpacing; }
         return;
@@ -1841,9 +1905,13 @@ void App::drawBottom() {
     std::snprintf(buf, sizeof buf, "%s  %s %d", lang.sectorName(g.sector).c_str(), lang.ui("wave").c_str(), g.wave);
     gfx::text(4, 3, 0.42f, kAccent, buf);
     choiceFace(238, 1, 80, 18, false);
+    choiceFace(206, 1, 28, 18, minimap);  // Icon.map: minimap
+    gfx::sprite(ICON_MAP, 220, 10, 0, 0.7f, 0.7f, minimap ? kAccent : 0xffffffff, 1.f);
     gfx::text(278, 3, 0.4f, 0xffffffff, lang.ui("nextwave").c_str(), 1);
 
     Building* c = g.core(TeamSharded);
+    if (minimap) drawMinimap();
+    else {
     // category tabs: icon of the first block, 16x16 composite (Block.icons())
     auto cats = usedCategories();
     auto list = blocksIn(category);
@@ -1941,6 +2009,7 @@ void App::drawBottom() {
         if (d.powerUse > 0) { std::snprintf(buf, sizeof buf, "-%.0f/s", d.powerUse * 60); gfx::text(316, kInfoY + 24, 0.4f, 0xfbd367ff, buf, 2); }
         if (d.powerProduction > 0) { std::snprintf(buf, sizeof buf, "+%.0f/s", d.powerProduction * 60); gfx::text(316, kInfoY + 24, 0.4f, 0xfbd367ff, buf, 2); }
     }
+    }  // !minimap
     // placement bar (MobileInput.buildPlacementUI): Pal.gray rule, then Styles.clearNoneTogglei icon buttons,
     // the checked one drawn in Pal.accent: break, mine, schematic, rotate (arrow turned with the rotation), confirm
     gfx::rect(0, 211, 320, 2, 0x454545ff);

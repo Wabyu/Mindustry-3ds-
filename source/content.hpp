@@ -105,6 +105,7 @@ struct BlockDef {
     struct UnitPlan { int16_t unit; float time; Stack req[3]; int nreq; } plans[3]; int nplans;  // UnitFactory.plans
     int16_t upgrades[4][2]; int nupgrades;                                                      // Reconstructor.upgrades
     float constructTime;
+    uint32_t mapColor;  // Block.mapColor (average colour of the sprite), env blocks only
     // variant: 1 armored (accept from belts/behind only), 2 no leak, 4 plain ItemBridge
 };
 

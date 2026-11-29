@@ -65,7 +65,13 @@ public:
     Schematic schem;                 // lot 5: copied schematic (Schematic mode)
     bool schemDragging = false;
     int schX0 = 0, schY0 = 0, schX1 = 0, schY1 = 0;
-    void modeButton(int i);          // bottom icon bar (MobileInput.buildPlacementUI)
+    void modeButton(int i);
+    // minimap (MinimapFragment): colour runs rebuilt once a second while it is open
+    bool minimap = false;
+    struct MiniRun { int16_t x, y, w; uint32_t color; };
+    std::vector<MiniRun> miniRuns; float miniTimer = 0; float miniScale = 1, miniX0 = 0, miniY0 = 0;
+    void buildMinimap();
+    void drawMinimap();          // bottom icon bar (MobileInput.buildPlacementUI)
     bool commandDeployed = false;
     int32_t configuring = -1;
     int cursorTX = 0, cursorTY = 0;  // cursor tile of the last update  // building being configured (power node, bridge, sorter)

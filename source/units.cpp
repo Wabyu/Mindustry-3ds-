@@ -830,6 +830,12 @@ void Game::updatePlayer(float delta, float moveX, float moveY) {
     Unit& u = units[player];
     const UnitDef& def = u.def();
     float len = std::sqrt(moveX * moveX + moveY * moveY);
+    if (len > 0.2f) autoX = autoY = -1;  // the stick takes over
+    if (autoX >= 0 && len <= 0.2f) {
+        float dx = autoX - u.x, dy = autoY - u.y, d = std::sqrt(dx * dx + dy * dy);
+        if (d < tilesize) autoX = autoY = -1;
+        else { moveX = dx / d; moveY = dy / d; len = 1; }
+    }
     if (len > 1) { moveX /= len; moveY /= len; }
     // UnitComp.moveAt with accel / drag (flying core unit)
     float tx = moveX * def.speed, ty = moveY * def.speed;

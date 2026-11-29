@@ -131,6 +131,10 @@ int main(int argc, char** argv) {
     at(40, 12); app.cursorTX = 40; app.cursorTY = 12;
     record(app, "70_schematic");
     app.mode = Mode::Build; app.schem = Schematic{};
+    // minimap (MinimapFragment), with a fly-to order
+    app.minimap = true; app.buildMinimap(); g.autoX = 60 * tilesize; g.autoY = 40 * tilesize;
+    record(app, "75_minimap");
+    app.minimap = false; g.autoX = g.autoY = -1;
     // database (DatabaseDialog / ContentInfoDialog): a turret, an item, a unit
     {
         app.screen = Screen::Database;

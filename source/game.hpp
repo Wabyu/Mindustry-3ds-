@@ -333,6 +333,7 @@ public:
     bool canMine(const Unit& u, int tileIdx);
 
     float buildRange = 220.f;      // Vars.buildingRange
+    float autoX = -1, autoY = -1;  // minimap order: the player's unit flies there (cleared by the stick)
     float mineRange = 70.f;        // UnitType.mineRange
     float mineTransferRange = 220.f;
     int lastBridge = -1;

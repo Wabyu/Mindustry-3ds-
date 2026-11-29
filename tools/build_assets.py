@@ -743,6 +743,17 @@ def main():
         used_env |= set(m.floor) | set(m.overlay) | set(m.block)
 
     blocks = collect_blocks(up, used_env)
+    for b in blocks:  # Block.mapColor: average colour of the region (env blocks; buildings use team colours)
+        if b["type"] in ("Floor", "Ore", "StaticWall", "Prop"):
+            n = b["name"]
+            path = up.sprite(n) or up.sprite(n + "1")
+            if path:
+                import numpy as np
+                a = np.asarray(Image.open(path).convert("RGBA")).reshape(-1, 4)
+                a = a[a[:, 3] > 128]
+                if len(a):
+                    r, g, bl = (int(v) for v in a[:, :3].mean(axis=0))
+                    b["map_color"] = (r << 16) | (g << 8) | bl
     for b in blocks:  # Block.squareSprite, needed by the simulation tables even without sprites
         if b["type"] not in ("Floor", "Ore", "Overlay", "StaticWall", "Prop") and b.get("vals") is not None:
             layers = icon_layers(up, b)
@@ -986,7 +997,7 @@ SHARDED = 0xffd37f  # Team.sharded.color
 
 # ---------------------------------------------------------------- Mindustry UI (lot "DA")
 FONT_SIZES = [8, 10, 12, 14, 18, 24]
-UI_ICONS = ["hammer", "pick", "copy", "right", "ok", "cancel", "rotate", "paste", "book-open", "trash", "units", "info-circle", "pause"]   # pixel heights of core/assets/fonts/font.woff rendered into the atlas
+UI_ICONS = ["hammer", "pick", "copy", "right", "ok", "cancel", "rotate", "paste", "book-open", "trash", "units", "info-circle", "pause", "map"]   # pixel heights of core/assets/fonts/font.woff rendered into the atlas
 NINE_PATCHES = ["button", "button-over", "button-down", "button-select", "button-red", "pane", "pane-2",
                 "underline", "underline-white", "underline-disabled", "sideline", "inventory", "wavepane",
                 "bar", "bar-top", "flat-down-base", "button-trans", "white-pane", "window-empty"]
@@ -1297,7 +1308,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
                   "{%s}, %d, {%s}, %d, {%d, %d}, %s, %s, %s, "
                   "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %s, "
                   "%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, "
-                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s, %d, %d, %s, %s},") % (
+                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s, %d, %d, %s, %s, %s},") % (
             b["name"], b["type"], cat_i, size, flag("solid"), flag("rotate"), buildable,
             cfloat(health), cfloat(build_cost), int(num("itemCapacity", 10)),
             req_s, len(reqs[:4]), cons_s, len(b["consumes"][:3]),
@@ -1320,6 +1331,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             extra_cols(b, num), attr_cols(b, num), defense_cols(b, num, flag, st_ids),
             unit_ids.get(b.get("factory_unit"), -1), int(num("unitCapModifier")),
             plan_cols(b, unit_ids, item_ids), cfloat(num("constructTime", 0) if b["type"] == "Reconstructor" else 0),
+            "0x%06x" % b.get("map_color", 0),
         ))
         b["tier"] = int(num("tier"))
     c.append("};")

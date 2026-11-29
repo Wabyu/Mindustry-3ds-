@@ -119,6 +119,9 @@ struct Unit {
     int32_t mineTile = -1; float mineTimer = 0;
     float walkTime = 0;
     int32_t rallyTile = -1;
+    int32_t routedGoal = -1;
+    uint32_t routeRevision = 0;
+    std::vector<int32_t> rallyPath;
     bool isPlayer = false;
     float hitTime = 0;
     // StatusComp: active effects and the multipliers they give this tick
@@ -175,6 +178,8 @@ struct Effect { float x, y, time, life, size; uint32_t color; uint8_t kind; floa
 enum class GameState : uint8_t { Playing, Won, Lost };
 
 class Game {
+    std::vector<int32_t> rallyParents, rallyFrontier;
+    void planRally(Unit& u, int start);
 public:
     int width = 0, height = 0;
     std::vector<Tile> tiles;
@@ -264,6 +269,7 @@ public:
     // units
     int32_t spawnUnit(int16_t type, uint8_t team, float x, float y);
     void updateFactory(Building& b, float delta);
+    uint32_t groundRevision = 0;
     void updateUnits(float delta);
     void updateBullets(float delta);
     void damageBuilding(int32_t idx, float amount);

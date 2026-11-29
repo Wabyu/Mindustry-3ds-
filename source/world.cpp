@@ -246,7 +246,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     }
     // Pathfinder costs only change for solid blocks (walls, turrets, drills...);
     // conveyors are walkable, so placing them does not trigger a 65k-tile Dijkstra on the ARM11.
-    if (kBlocks[block].solid) flowDirty = true;
+    if (kBlocks[block].solid) { flowDirty = true; ++groundRevision; }
     return idx;
 }
 
@@ -266,6 +266,7 @@ void Game::removeBuilding(int32_t idx, bool destroyed) {
     for (auto& o : builds) if (o.alive && o.link >= 0 && o.link == b.ty * width + b.tx && o.def().type != BType::StackConveyor) o.link = -1;
     std::vector<int32_t> prox = b.proximity;
     if (b.def().solid) flowDirty = true;
+    if (b.def().solid || b.constructing) ++groundRevision;
     b.alive = false;
     b.proximity.clear();
     freeBuilds.push_back(idx);

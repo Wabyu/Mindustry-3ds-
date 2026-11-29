@@ -1180,7 +1180,52 @@ static void testUnitFactories() {
     CHECK(!air.payloadReady && g.units[0].alive && g.units[0].type == U_flare && g.units[0].x == 2 * tilesize, "Flare deploys when a slot becomes available");
 }
 
+static void testGroundRallyPath() {
+    Game game; emptyMap(game, 24, 16); game.spawnPlayer = false;
+    for (int y = 0; y < game.height; ++y) {
+        if (y == 3) continue;
+        if (y < 3) game.tile(10, y)->floor = B_deep_water;
+        else game.addBuilding(B_copper_wall, 10, y, TeamSharded, 0);
+    }
+    int unit = game.spawnUnit(U_dagger, TeamSharded, 6 * tilesize, 10 * tilesize);
+    int destination = 10 * game.width + 14;
+    game.units[unit].rallyTile = destination;
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 14 * tilesize,
+          "ground rally detours through the only gap in a wall and deep water barrier");
+
+    int gate = game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    int returnTile = 10 * game.width + 6;
+    game.units[unit].rallyTile = returnTile;
+    for (int i = 0; i < 60; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].x == 14 * tilesize && game.units[unit].rallyTile == returnTile,
+          "blocked rally waits and retains the order");
+    game.removeBuilding(gate, false);
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 6 * tilesize,
+          "ground rally resumes after the barrier is removed");
+
+    game.units[unit].rallyTile = destination;
+    game.updateUnits(1);
+    gate = game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    for (int i = 0; i < 250; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == destination && game.units[unit].x < 10 * tilesize,
+          "a new wall invalidates an active rally path");
+    game.removeBuilding(gate, false);
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 14 * tilesize,
+          "the route recovers after a wall was built during travel");
+
+    game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    int flyer = game.spawnUnit(U_flare, TeamSharded, 6 * tilesize, 10 * tilesize);
+    game.units[flyer].rallyTile = destination;
+    for (int i = 0; i < 70; ++i) game.updateUnits(1);
+    CHECK(game.units[flyer].rallyTile == -1 && game.units[flyer].y == 10 * tilesize,
+          "air rally flies directly over the wall");
+}
+
 int main(int argc, char** argv) {
+    testGroundRallyPath();
     testUnitFactories();
     if (argc > 1) romfs = argv[1];
     testDrillToCore();

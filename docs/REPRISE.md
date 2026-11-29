@@ -20,7 +20,7 @@ Contraintes à garder :
 Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dans le conteneur devkitARM, CIA vérifié) ; `SKIP_ATLAS=1 sh tests/run_scenes.sh` après `tools/atlas_debug.sh` dans le conteneur ; `tests/defense_shots.cpp` pour les captures du lot 3.
 **En jeu (lot 4a).** Ouvrir la catégorie Unités et orienter la sortie avec X avant la pose. Alimenter l’usine en électricité et en matériaux. Appuyer sur A sur l’usine puis toucher Dagger ou Flare pour lancer la production. Désélectionner le plan remet le cycle en cours à zéro et conserve les matériaux. Un cycle dure 15 secondes à pleine puissance. La sortie doit être libre. Une unité prête attend si la sortie est bloquée ou le plafond atteint.
 
-**Ralliement.** Dans la configuration de l’usine, placer le curseur sur la destination et valider avec A. Les prochaines unités y vont. Activer « Commander le groupe » avant de valider transmet aussi l’ordre aux unités alliées du même type déjà sorties. Valider sur l’usine efface l’ordre. Le Dagger se déplace en ligne directe et glisse le long des obstacles. Un trajet autour d’une grande muraille peut demander un point intermédiaire.
+**Ralliement.** Dans la configuration de l’usine, placer le curseur sur la destination et valider avec A. Les prochaines unités y vont. Activer « Commander le groupe » avant de valider transmet aussi l’ordre aux unités alliées du même type déjà sorties. Valider sur l’usine efface l’ordre. Les unités terrestres contournent les murs et l’eau profonde. Si un passage est fermé, elles reprennent leur ordre quand le terrain redevient praticable.
 
 **Sauvegarde.** Le format 5 mémorise le plan, son avancement, l’unité en attente et les ordres de ralliement. Le chargeur accepte aussi les formats 1 à 4.
 

@@ -95,8 +95,8 @@ int main(int argc, char** argv) {
     for (int c = 0; c < CAT_COUNT; c++) {
         auto list = app.blocksIn(c);
         if (list.empty()) continue;
-        for (int page = 0; page * 14 < (int)list.size(); page++) {
-            app.category = c; app.selected[c] = page * 14;
+        for (int page = 0; page * 21 < (int)list.size(); page++) {
+            app.category = c; app.selected[c] = page * 21;
             char nm[48]; std::snprintf(nm, sizeof nm, "%02d_palette_c%d_p%d", n++, c, page + 1);
             record(app, nm);
         }
@@ -126,6 +126,11 @@ int main(int argc, char** argv) {
     at(22, 12); app.cursorTX = 22; app.cursorTY = 12;
     record(app, "51_reactor_alert");
     g.builds[reac].heat = 0; g.builds[reac].liquid = L_cryofluid; g.builds[reac].liquidAmount = 30;
+    // schematic mode: copy of the industry row, rotated once, previewed under the cursor
+    app.mode = Mode::Schematic; app.schem = rotateSchematic(g.copySchematic(16, 10, 28, 17));
+    at(40, 12); app.cursorTX = 40; app.cursorTY = 12;
+    record(app, "70_schematic");
+    app.mode = Mode::Build; app.schem = Schematic{};
     // pause screen
     app.perf.fps = 0; app.screen = Screen::Pause; app.pauseIndex = 0;
     record(app, "60_pause");

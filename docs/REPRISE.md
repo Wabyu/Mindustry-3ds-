@@ -26,9 +26,9 @@ Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dan
 
 **Interfaces à retravailler (demande du 29/11/2026).** Reprendre les interfaces (palette, fiches de blocs, grilles de configuration, menus, pause) pour qu'elles collent à Mindustry d'origine (disposition, aspect, menus) tout en restant pratiques sur 3DS XL : deux écrans, tactile, croix et boutons. Valider avec l'utilisateur avant les gros changements de disposition.
 
-**DA Mindustry (en cours, [INTERFACE_DA.md](INTERFACE_DA.md)).** Police `font.woff` et 9-patch officiels appliqués à tout l'écran du bas et au panneau de vague. Le moteur des schémas (copie, rotation, pose) est prêt et testé ; son interface et la base de données des blocs restent à faire.
+**DA Mindustry (en cours, [INTERFACE_DA.md](INTERFACE_DA.md)).** Police `font.woff` et 9-patch officiels appliqués à tout l'écran du bas et au panneau de vague. Ressources du noyau sur l'écran du haut, palette 7 × 3, barre d'icônes Mindustry, mode schéma (copier, tourner, poser). Restent : la base de données des blocs et la minimap.
 
-Suite : interface des schémas et base de données dans la DA Mindustry, minimap, puis lot 6 (progression).
+Suite : base de données des blocs, minimap, puis lot 6 (progression).
 
 **Interfaces tactiles.** Les plans de l’usine affichent leurs ingrédients. La fiche d’inspection porte une jauge de vie sous l’icône du bâtiment. Dans le menu pause, toucher la ligne d’autosauvegarde ou appuyer sur X change son intervalle. [Aperçu des écrans rendu sur PC](captures/interfaces_tactiles.png).
 

@@ -20,6 +20,14 @@ Planche : `docs/captures/interfaces_da.png` (rendu PC avec le vrai atlas, pas un
 - Lisibilité du texte de 8 et 10 px sur l'écran inférieur de la 3DS XL.
 - FPS du menu pause : l'atlas tient maintenant sur deux feuilles (les glyphes en débordent), d'où un changement de texture de plus par image au maximum.
 
+## Disposition (étape 2)
+- **Ressources du noyau** (`CoreItemsDisplay`) : en haut à gauche de l'écran supérieur, sous le panneau de vague, fond `Styles.black6`, trois par rangée (au-delà de 9999 : « 12k »).
+- **Palette** : l'écran du bas gagne une rangée, soit 7 × 3 = 21 blocs par page au lieu de 14.
+- **Barre de placement** (`MobileInput.buildPlacementUI`) : ligne `Pal.gray`, puis boutons icônes transparents tirés de `icon.ttf`. On y trouve le marteau (démolir, en rouge quand actif), la pioche (miner), la copie (mode schéma), la flèche orientée selon la rotation (l'icône « rotation » en mode schéma) et la validation (zone de démolition ou pose du schéma, grisée s'il n'y a rien à valider). Toucher un mode actif ramène à la construction, comme dans Mindustry.
+- **Schémas** : mode copie. Maintenir A sur une zone la copie (rectangle or) ; ensuite A ou ✓ pose la copie centrée sur le curseur (aperçu fantôme, rouge là où la pose est impossible), X ou ↻ la tourne d'un quart de tour, B l'efface. Les liens des nœuds électriques et les réglages (trieur, pont) ne sont pas copiés.
+
+Planche : `docs/captures/interfaces_da_hud.png`.
+
 ## Suite
-- Disposition plus proche du HUD Mindustry : barre de ressources du noyau en haut à gauche de l'écran supérieur, boutons de mode en icônes.
-- Base de données des blocs (`database`) et interface des schémas. Le moteur des schémas est prêt : `copySchematic`, `rotateSchematic`, `queueSchematic`, tous testés.
+- Base de données des blocs (`database`) dans la DA Mindustry.
+- Minimap tactile.

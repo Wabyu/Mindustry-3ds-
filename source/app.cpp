@@ -124,6 +124,10 @@ static const UiString kUi[] = {
     {"st.lowpower", "Insufficient power", "Courant insuffisant"},
     {"st.missing", "Missing", "Manque"},
     {"st.noplan", "Select a unit (A)", "Choisir une unité (A)"},
+    {"schem.help", "Hold A over an area to copy it", "Maintenir A sur une zone pour la copier"},
+    {"schem.copied", "Schematic copied: A paste  X rotate  B clear", "Schéma copié : A poser  X tourner  B effacer"},
+    {"schem.empty", "Nothing to copy here", "Rien à copier ici"},
+    {"schem.placed", "Blocks queued:", "Blocs à construire :"},
     {"area.confirm", "X: demolish the area  B: cancel", "X : démolir la zone  B : annuler"},
     {"area.queued", "Blocks to demolish:", "Blocs à démolir :"},
     {"st.nopayload", "Waiting for a unit from a factory", "En attente d'une unité d'usine"},
@@ -412,7 +416,10 @@ void App::updateGame(const Input& in, float delta) {
         if (in.down & KR) selected[category] = (selected[category] + 1) % (int)list.size();
         if (in.down & KL) selected[category] = (selected[category] + (int)list.size() - 1) % (int)list.size();
     }
-    if ((in.down & KX) && !areaPending) rotation = (rotation + 1) % 4;
+    if ((in.down & KX) && !areaPending) {
+        if (mode == Mode::Schematic && !schem.empty()) schem = rotateSchematic(schem);  // Schematic.rotate
+        else rotation = (rotation + 1) % 4;
+    }
 
     Building* under = game.buildAt(cx, cy);
     bool configurable = under && under->team == TeamSharded && !under->constructing &&
@@ -425,6 +432,16 @@ void App::updateGame(const Input& in, float delta) {
     } else if ((in.held & KA) && !conf) {
         if (mode == Mode::Mine) {
             if (in.down & KA && game.player >= 0) game.units[game.player].mineTile = cy * game.width + cx;
+        } else if (mode == Mode::Schematic) {
+            // MobileInput schematic mode: drag a rectangle to copy, then A pastes the copy centred on the cursor
+            if (schem.empty()) {
+                if (in.down & KA) { schX0 = cx; schY0 = cy; }
+                schX1 = cx; schY1 = cy;
+                schemDragging = true;
+            } else if (in.down & KA) {
+                int n = game.queueSchematic(schem, cx, cy);
+                toast = lang.ui("schem.placed") + " " + std::to_string(n); toastTime = 90;
+            }
         } else if (mode == Mode::Break) {
             // area demolition: A held from a corner to the other, then A to confirm / B to cancel
             if (in.down & KA) { breakX0 = cx; breakY0 = cy; areaPending = false; }
@@ -456,6 +473,11 @@ void App::updateGame(const Input& in, float delta) {
         }
     } else {
         lastPlaceX = lastPlaceY = -9999;
+        if (schemDragging) {
+            schemDragging = false;
+            schem = game.copySchematic(schX0, schY0, schX1, schY1);
+            toast = lang.ui(schem.empty() ? "schem.empty" : "schem.copied"); toastTime = schem.empty() ? 60 : 150;
+        }
         if (breakDragging) {  // released: one tile breaks at once, a larger area asks for confirmation
             breakDragging = false;
             if (breakX0 == breakX1 && breakY0 == breakY1) game.queuePlan(breakX0, breakY0, 0, 0, true);
@@ -467,6 +489,7 @@ void App::updateGame(const Input& in, float delta) {
         areaPending = false; toast = lang.ui("area.queued") + " " + std::to_string(n); toastTime = 90;
     }
     if (in.down & KB && areaPending) { areaPending = false; toastTime = 0; return; }
+    if (in.down & KB && mode == Mode::Schematic && !schem.empty()) { schem = Schematic{}; toastTime = 0; return; }
     if (in.down & KB) {
         if (conf) configuring = -1;
         else game.queuePlan(cx, cy, 0, 0, true);
@@ -552,7 +575,7 @@ void App::configureTap(Building* target) {
 
 // bottom screen layout
 struct PalettePage {
-    static constexpr int capacity = 14;
+    static constexpr int capacity = 21;  // 7 x 3 (the core items moved to the top screen HUD)
     int page, pages;
     PalettePage(int count, int selection)
         : page(std::clamp(selection, 0, std::max(0, count - 1)) / capacity),
@@ -562,7 +585,7 @@ struct PalettePage {
     int margin() const { return pages > 1 ? 40 : 0; }
 };
 
-static const int kTabY = 56, kTabH = 26, kGridY = 84, kCellW = 45, kCellH = 40, kCols = 7, kInfoY = 166;
+static const int kTabY = 22, kTabH = 26, kGridY = 50, kCellW = 45, kCellH = 38, kCols = 7, kRows = 3, kInfoY = 166;
 
 // The first row keeps the original plan and command-group touch targets.
 struct FactoryCell {
@@ -623,7 +646,7 @@ void App::touchUi(int x, int y) {
         }
         return;
     }
-    if (y >= kGridY && y < kGridY + kCellH * 2) {
+    if (y >= kGridY && y < kGridY + kCellH * kRows) {
         auto list = blocksIn(category);
         if (x < 0 || x >= kCols * kCellW) return;
         PalettePage page(list.size(), selected[category]);
@@ -631,12 +654,27 @@ void App::touchUi(int x, int y) {
         if (i < (int)list.size()) { selected[category] = i; mode = Mode::Build; }
         return;
     }
-    if (y >= 212) {
-        int i = x / 80;
-        if (i == 0) mode = Mode::Build;
-        if (i == 1) mode = Mode::Break;
-        if (i == 2) mode = Mode::Mine;
-        if (i == 3) rotation = (rotation + 1) % 4;
+    if (y >= 212) modeButton(x / 64);
+}
+
+// MobileInput.buildPlacementUI: toggles return to building when tapped again
+void App::modeButton(int i) {
+    configuring = -1;
+    if (i == 0) { mode = mode == Mode::Break ? Mode::Build : Mode::Break; areaPending = false; }
+    if (i == 1) mode = mode == Mode::Mine ? Mode::Build : Mode::Mine;
+    if (i == 2) { mode = mode == Mode::Schematic ? Mode::Build : Mode::Schematic; schem = Schematic{}; }
+    if (i == 3) {
+        if (mode == Mode::Schematic && !schem.empty()) schem = rotateSchematic(schem);
+        else rotation = (rotation + 1) % 4;
+    }
+    if (i == 4) {  // Icon.ok: confirm the pending area or paste the schematic at the cursor
+        if (areaPending) {
+            int n = game.queueArea(breakX0, breakY0, breakX1, breakY1);
+            areaPending = false; toast = lang.ui("area.queued") + " " + std::to_string(n); toastTime = 90;
+        } else if (mode == Mode::Schematic && !schem.empty()) {
+            int n = game.queueSchematic(schem, cursorTX, cursorTY);
+            toast = lang.ui("schem.placed") + " " + std::to_string(n); toastTime = 90;
+        }
     }
 }
 
@@ -1473,6 +1511,27 @@ void App::drawWorld() {
         } else {
             worldToScreen(*this, cx * tilesize, cy * tilesize, sx, sy);
             gfx::rectLine(sx - 9, sy - 9, 18, 18, 1.5f, mode == Mode::Break ? kRed : 0x8ae3dfff);
+            if (mode == Mode::Schematic && schemDragging) {  // copy area (Pal.accent)
+                float ax, ay, bx, by;
+                worldToScreen(*this, std::min(schX0, schX1) * tilesize - tilesize / 2, std::max(schY0, schY1) * tilesize + tilesize / 2, ax, ay);
+                worldToScreen(*this, std::max(schX0, schX1) * tilesize + tilesize / 2, std::min(schY0, schY1) * tilesize - tilesize / 2, bx, by);
+                gfx::rect(ax, ay, bx - ax, by - ay, 0xffd37f30);
+                gfx::rectLine(ax, ay, bx - ax, by - ay, 1.5f, kAccent);
+            }
+            if (mode == Mode::Schematic && !schem.empty()) {  // paste preview: every block as a translucent ghost
+                int x0 = cx - schem.w / 2, y0 = cy - schem.h / 2;
+                for (auto& t : schem.tiles) {
+                    const BlockDef& d = kBlocks[t.block];
+                    float off = d.size % 2 == 0 ? tilesize / 2 : 0;
+                    float gx, gy;
+                    worldToScreen(*this, (x0 + t.dx) * tilesize + off, (y0 + t.dy) * tilesize + off, gx, gy);
+                    bool ok = g.validPlace(t.block, x0 + t.dx, y0 + t.dy, t.rotation, TeamSharded);
+                    drawBlock(t.block, gx, gy, d.rotate ? t.rotation : 0, nullptr, ok ? 0xffffffa0 : 0xe55454a0, ok ? 0 : 0.5f, x0 + t.dx, y0 + t.dy);
+                }
+                float ax, ay;
+                worldToScreen(*this, x0 * tilesize - tilesize / 2, (y0 + schem.h) * tilesize - tilesize / 2, ax, ay);
+                gfx::rectLine(ax, ay, schem.w * tilesize * kZoom, schem.h * tilesize * kZoom, 1, 0xffd37f90);
+            }
             if (mode == Mode::Break && (breakDragging || areaPending)) {  // demolition area
                 float ax, ay, bx, by;
                 worldToScreen(*this, std::min(breakX0, breakX1) * tilesize - tilesize / 2, std::max(breakY0, breakY1) * tilesize + tilesize / 2, ax, ay);
@@ -1501,6 +1560,26 @@ void App::drawHud() {
     if (en > 0) std::snprintf(buf, sizeof buf, "%d %s", en, lang.ui("enemies").c_str());
     else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("in").c_str(), fmtTime(g.wavetime).c_str());
     gfx::text(4, 16, 0.4f, 0xffffffff, buf);
+    // CoreItemsDisplay: under the wave table, Styles.black6, icon + amount, 3 per row
+    if (Building* core = g.core(TeamSharded)) {
+        int n = 0;
+        for (int i = 0; i < ITEM_COUNT; i++) if (core->items.amount[i] > 0) n++;
+        n = std::min(n, 15);
+        if (n > 0) {
+            int rows = (n + 2) / 3;
+            gfx::rect(0, 30, 150, rows * 14 + 4, 0x00000099);
+            int k = 0;
+            for (int i = 0; i < ITEM_COUNT && k < n; i++) {
+                if (core->items.amount[i] <= 0) continue;
+                float x = 2 + (k % 3) * 50, y = 32 + (k / 3) * 14;
+                gfx::sprite(kItems[i].spr, x + 6, y + 6, 0, 0.75f, 0.75f);
+                int a = core->items.amount[i];
+                if (a >= 10000) std::snprintf(buf, sizeof buf, "%dk", a / 1000); else std::snprintf(buf, sizeof buf, "%d", a);
+                gfx::text(x + 14, y - 1, 0.38f, 0xffffffff, buf);
+                k++;
+            }
+        }
+    }
     if (g.player >= 0) {
         Unit& u = g.units[g.player];
         if (u.stackAmount > 0) {
@@ -1569,19 +1648,7 @@ void App::drawBottom() {
     choiceFace(238, 1, 80, 18, false);
     gfx::text(278, 3, 0.4f, 0xffffffff, lang.ui("nextwave").c_str(), 1);
 
-    // core items (CoreItemsDisplay): 16 px item icons, drawn 1:1
     Building* c = g.core(TeamSharded);
-    if (c) {
-        int col = 0, row = 0;
-        for (int i = 0; i < ITEM_COUNT; i++) {
-            if (c->items.amount[i] <= 0) continue;
-            float x = 4 + col * 79, y = 22 + row * 16;
-            gfx::sprite(kItems[i].spr, x + 8, y + 8);
-            std::snprintf(buf, sizeof buf, "%d", (int)c->items.amount[i]);
-            gfx::text(x + 19, y + 1, 0.4f, 0xffffffff, buf);
-            if (++col == 4) { col = 0; if (++row == 2) break; }
-        }
-    }
     // category tabs: icon of the first block, 16x16 composite (Block.icons())
     auto cats = usedCategories();
     auto list = blocksIn(category);
@@ -1643,7 +1710,7 @@ void App::drawBottom() {
     for (int slot = 0; slot < PalettePage::capacity && !itemGrid && !factoryGrid; ++slot) {
         int i = page.first() + slot;
         if (i >= (int)list.size()) break;
-        float x = (slot % kCols) * kCellW + 3, y = kGridY + (slot / kCols) * kCellH;
+        float x = (slot % kCols) * kCellW + 3, y = kGridY + (slot / kCols) * kCellH;  // kRows rows
         const BlockDef& d = kBlocks[list[i]];
         bool afford = c != nullptr;
         for (int r = 0; r < d.nreq && c; r++) if (c->items.amount[d.req[r].item] < d.req[r].amount) afford = false;
@@ -1679,19 +1746,18 @@ void App::drawBottom() {
         if (d.powerUse > 0) { std::snprintf(buf, sizeof buf, "-%.0f/s", d.powerUse * 60); gfx::text(316, kInfoY + 24, 0.4f, 0xfbd367ff, buf, 2); }
         if (d.powerProduction > 0) { std::snprintf(buf, sizeof buf, "+%.0f/s", d.powerProduction * 60); gfx::text(316, kInfoY + 24, 0.4f, 0xfbd367ff, buf, 2); }
     }
-    // mode buttons
-    const char* modes[4] = {"build", "break", "mine", "rotate"};
-    for (int i = 0; i < 4; i++) {
-        bool sel = i < 3 && (int)mode == i;
-        // Styles.defaultt buttons; demolition uses Tex.buttonRed like the break button of the mobile HUD
-        gfx::nine(sel ? (i == 1 ? NINE_BUTTON_RED : NINE_BUTTON_OVER) : NINE_BUTTON, i * 80 + 1, 213, 78, 26);
-        if (i == 3) {
-            gfx::text(i * 80 + 32, 219, 0.45f, 0xffffffff, "X", 1);
-            float cx = i * 80 + 56, cy = 226, r = rotation * 1.5707963f;
-            gfx::line(cx, cy, cx + std::cos(r) * 9, cy - std::sin(r) * 9, 2.5f, kAccent);
-        } else {
-            gfx::text(i * 80 + 40, 219, 0.40f, sel ? kAccent : 0xffffffff, lang.ui(modes[i]).c_str(), 1);
-        }
+    // placement bar (MobileInput.buildPlacementUI): Pal.gray rule, then Styles.clearNoneTogglei icon buttons,
+    // the checked one drawn in Pal.accent: break, mine, schematic, rotate (arrow turned with the rotation), confirm
+    gfx::rect(0, 211, 320, 2, 0x454545ff);
+    bool canConfirm = areaPending || (mode == Mode::Schematic && !schem.empty());
+    const int icons[5] = {ICON_HAMMER, ICON_PICK, ICON_COPY, ICON_RIGHT, ICON_OK};
+    for (int i = 0; i < 5; i++) {
+        bool checked = (i == 0 && mode == Mode::Break) || (i == 1 && mode == Mode::Mine) || (i == 2 && mode == Mode::Schematic);
+        uint32_t col = checked ? (i == 0 ? kRed : kAccent) : (i == 4 && !canConfirm) ? 0x707070ff : 0xffffffff;
+        float rot = i == 3 ? (mode == Mode::Schematic ? 0.f : rotation * 90.f) : 0.f;
+        int ic = (i == 3 && mode == Mode::Schematic) ? ICON_ROTATE : icons[i];
+        gfx::sprite(ic, i * 64 + 32, 226, rot, 1, 1, col, 1.f);
+        if (checked) gfx::rect(i * 64 + 12, 237, 40, 2, i == 0 ? kRed : kAccent);
     }
 }
 

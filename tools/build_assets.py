@@ -985,7 +985,8 @@ def assign_sprites(up, sp, blocks, items, units):
 SHARDED = 0xffd37f  # Team.sharded.color
 
 # ---------------------------------------------------------------- Mindustry UI (lot "DA")
-FONT_SIZES = [8, 10, 12, 14, 18, 24]   # pixel heights of core/assets/fonts/font.woff rendered into the atlas
+FONT_SIZES = [8, 10, 12, 14, 18, 24]
+UI_ICONS = ["hammer", "pick", "copy", "right", "ok", "cancel", "rotate", "paste", "book-open", "trash", "units", "info-circle", "pause"]   # pixel heights of core/assets/fonts/font.woff rendered into the atlas
 NINE_PATCHES = ["button", "button-over", "button-down", "button-select", "button-red", "pane", "pane-2",
                 "underline", "underline-white", "underline-disabled", "sideline", "inventory", "wavepane",
                 "bar", "bar-top", "flat-down-base", "button-trans", "white-pane", "window-empty"]
@@ -1034,6 +1035,21 @@ def add_ui(up, sp):
             sid = sp.add_image("glyph-%d-%04x" % (size, ord(ch)), im)
             glyphs.append((ord(ch), sid, bbox[0], bbox[1], w, h, adv))
         sp.font.append((size, ascent, descent, glyphs))
+    # Icon (core/assets-raw/fontgen/config.json -> icon.ttf), white, recoloured when drawn
+    import json
+    cfg = json.load(open(os.path.join(up.root, "core", "assets-raw", "fontgen", "config.json")))
+    codes = {g["css"]: g["code"] for g in cfg["glyphs"]}
+    ifont = ImageFont.truetype(os.path.join(up.root, "core", "assets", "fonts", "icon.ttf"), 18)
+    sp.icons = []
+    for name in UI_ICONS:
+        ch = chr(codes[name])
+        bbox = ifont.getbbox(ch)
+        w, h = max(1, bbox[2] - bbox[0]), max(1, bbox[3] - bbox[1])
+        mask = Image.new("L", (w, h), 0)
+        ImageDraw.Draw(mask).text((-bbox[0], -bbox[1]), ch, font=ifont, fill=255)
+        im = Image.new("RGBA", (w, h), (255, 255, 255, 0))
+        im.putalpha(mask)
+        sp.icons.append((name, sp.add_image("icon-" + name, im)))
     sp.nine = []
     for n in NINE_PATCHES:
         p = os.path.join(up.sprites, "ui", n + ".9.png")
@@ -1076,6 +1092,7 @@ def write_ui_header(gen, sp):
     out.append("struct NinePatch { int16_t spr; uint8_t l, r, t, b; };  // spr..spr+8: TL T TR L C R BL B BR")
     out.append("static const NinePatch kNine[] = {%s};" % ", ".join(
         "{%d, %d, %d, %d, %d}" % (first, l, r, t, b) for n, first, l, r, t, b in sp.nine))
+    out.append("enum IconSpr : int { %s };" % ", ".join("ICON_%s = %d" % (ident(n).upper(), sid) for n, sid in sp.icons))
     out.append("} }")
     open(os.path.join(gen, "ui_gen.hpp"), "w").write("\n".join(out) + "\n")
 

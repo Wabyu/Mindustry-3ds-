@@ -19,7 +19,7 @@ private:
     std::map<std::string, std::string> strings;
 };
 
-enum class Mode : uint8_t { Build, Break, Mine };
+enum class Mode : uint8_t { Build, Break, Mine, Schematic };
 enum class Screen : uint8_t { Menu, Game, Pause, End };
 
 class App {
@@ -56,6 +56,10 @@ public:
     int lastPlaceX = -9999, lastPlaceY = -9999;
     int breakX0 = 0, breakY0 = 0, breakX1 = 0, breakY1 = 0;  // lot 5: area demolition rectangle
     bool breakDragging = false, areaPending = false;
+    Schematic schem;                 // lot 5: copied schematic (Schematic mode)
+    bool schemDragging = false;
+    int schX0 = 0, schY0 = 0, schX1 = 0, schY1 = 0;
+    void modeButton(int i);          // bottom icon bar (MobileInput.buildPlacementUI)
     bool commandDeployed = false;
     int32_t configuring = -1;
     int cursorTX = 0, cursorTY = 0;  // cursor tile of the last update  // building being configured (power node, bridge, sorter)

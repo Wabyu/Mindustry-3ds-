@@ -349,7 +349,7 @@ int main(int argc, char** argv) {
         factoryApp.frame(confirm, 1);
         if (factoryApp.configuring != id) return 1;
         platform::Input touch;
-        touch.touchStart = true; touch.touchX = 64; touch.touchY = 104;
+        touch.touchStart = true; touch.touchX = 64; touch.touchY = 68;  // first factory cell (kGridY 50)
         factoryApp.frame(touch, 1);
         if (!g.builds[id].factorySelected) return 1;
         touch.touchX = 230;
@@ -373,13 +373,13 @@ int main(int argc, char** argv) {
         ui.category = CatUnits;
         ui.camX = ui.camY = 12 * tilesize;
         platform::Input tap;
-        tap.touchStart = true; tap.touchX = 50; tap.touchY = 144;
+        tap.touchStart = true; tap.touchX = 50; tap.touchY = 106;  // second row (kGridY 50 + kCellH 38)
         ui.frame(tap, 1);
         if (!factory.factorySelected || factoryPlan(factory).unit != U_mono) return 1;
         record(ui, "air_factory_plans");
         ui.frame(tap, 1);
         if (factory.factorySelected) return 1;
-        tap.touchY = 104;
+        tap.touchY = 68;
         ui.frame(tap, 1);
         if (!factory.factorySelected || factoryPlan(factory).unit != U_flare) return 1;
     }

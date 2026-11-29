@@ -65,6 +65,7 @@ Unités Crawler/Nova et suivantes, reconstructeurs T3+, arbre de recherche et la
 | A | poser le bloc ; maintenir A et bouger le curseur pour tracer une ligne de convoyeurs, orientée selon le tracé (aperçu des virages) |
 | A sur un nœud, un pont ou un trieur | le configurer : A sur une cible pour lier/délier, A sur le nœud lui-même = liens automatiques ou tout délier, L/R = objet trié, B = terminer |
 | B | démolir sous le curseur |
+| Bas de l'écran tactile | icônes Mindustry : marteau = démolir, pioche = miner, copie = schémas (A maintenu : copier ; A : poser ; X : tourner ; B : effacer), flèche = rotation, ✓ = valider |
 | Démolir + A maintenu | rectangle de démolition, puis X pour confirmer, B pour annuler |
 | X | tourner le bloc |
 | Y | miner le minerai sous le curseur (appuyer à nouveau pour arrêter) |

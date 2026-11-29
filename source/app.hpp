@@ -54,6 +54,8 @@ public:
     struct Perf { uint64_t windowStart = 0, simUs = 0, drawUs = 0; int frames = 0; float fps = 0, simMs = 0, drawMs = 0; } perf;  // control scenes: world only
     std::string toast; float toastTime = 0;
     int lastPlaceX = -9999, lastPlaceY = -9999;
+    int breakX0 = 0, breakY0 = 0, breakX1 = 0, breakY1 = 0;  // lot 5: area demolition rectangle
+    bool breakDragging = false, areaPending = false;
     bool commandDeployed = false;
     int32_t configuring = -1;
     int cursorTX = 0, cursorTY = 0;  // cursor tile of the last update  // building being configured (power node, bridge, sorter)

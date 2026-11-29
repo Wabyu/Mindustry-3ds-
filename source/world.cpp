@@ -152,6 +152,43 @@ void Game::linkedTiles(int16_t block, int tx, int ty, int& x0, int& y0, int& x1,
 }
 
 // Build.validPlace (subset): bounds, static walls, deep water, occupied tiles, drill ore
+// mindustry.world.meta.BlockGroup of the ported types: 1 transportation, 2 walls, 3 liquid, 4 turrets, 0 none
+int blockGroup(BType t) {
+    switch (t) {
+        case BType::Conveyor: case BType::StackConveyor: case BType::Junction: case BType::Router: case BType::Sorter:
+        case BType::OverflowGate: case BType::Bridge: return 1;
+        case BType::Wall: return 2;
+        case BType::Conduit: case BType::LiquidRouter: case BType::LiquidJunction: case BType::LiquidBridge: return 3;
+        case BType::ItemTurret: case BType::PowerTurret: return 4;
+        default: return 0;
+    }
+}
+
+// Placement line from (x0, y0) to (x1, y1): along x first, then y (an L), one cell per step
+std::vector<std::pair<int, int>> linePath(int x0, int y0, int x1, int y1) {
+    std::vector<std::pair<int, int>> out;
+    int x = x0, y = y0;
+    while (x != x1) { x += x1 > x ? 1 : -1; out.push_back({x, y}); }
+    while (y != y1) { y += y1 > y ? 1 : -1; out.push_back({x, y}); }
+    return out;
+}
+
+// Area demolition: queue a break plan for every player building (not cores) touching the rectangle
+int Game::queueArea(int x0, int y0, int x1, int y1) {
+    if (x0 > x1) std::swap(x0, x1);
+    if (y0 > y1) std::swap(y0, y1);
+    int n = 0;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            Building* b = buildAt(x, y);
+            if (!b || b->team != TeamSharded || b->def().type == BType::Core) continue;
+            bool queued = false;
+            for (auto& p : plans) if (p.breaking && p.tx == b->tx && p.ty == b->ty) queued = true;
+            if (!queued && queuePlan(b->tx, b->ty, 0, 0, true)) n++;
+        }
+    return n;
+}
+
 bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t team, bool allowReplace) {
     (void)rotation; (void)team;
     const BlockDef& d = kBlocks[block];
@@ -167,10 +204,9 @@ bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t t
             if (t->build >= 0) {
                 Building& o = builds[t->build];
                 // replacing a conveyor with another of the same size (rotation change / upgrade)
-                // Block.canReplace: same group (transportation belts) and size
-                auto belt = [](BType t) { return t == BType::Conveyor || t == BType::StackConveyor; };
-                bool repl = allowReplace && o.def().size == d.size && o.tx == tx && o.ty == ty &&
-                            belt(o.def().type) && belt(d.type);
+                // Block.canReplace: another block of the same group (BlockGroup) and size
+                bool repl = allowReplace && o.def().size == d.size && o.tx == tx && o.ty == ty && (o.block != block || d.type == BType::Conveyor) &&
+                            !o.constructing && blockGroup(o.def().type) != 0 && blockGroup(o.def().type) == blockGroup(d.type);
                 if (!repl) return false;
             }
             if (d.type == BType::Drill) {

@@ -106,6 +106,8 @@ static const UiString kUi[] = {
     {"st.lowpower", "Insufficient power", "Courant insuffisant"},
     {"st.missing", "Missing", "Manque"},
     {"st.noplan", "Select a unit (A)", "Choisir une unité (A)"},
+    {"area.confirm", "X: demolish the area  B: cancel", "X : démolir la zone  B : annuler"},
+    {"area.queued", "Blocks to demolish:", "Blocs à démolir :"},
     {"st.nopayload", "Waiting for a unit from a factory", "En attente d'une unité d'usine"},
     {"st.deploy", "Waiting for exit / unit cap", "Sortie ou limite d'unités"},
     {"cfg.factory", "Tap plan • A on tile: rally • B: done", "Toucher le plan • A sur case : ralliement • B : fin"},
@@ -392,7 +394,7 @@ void App::updateGame(const Input& in, float delta) {
         if (in.down & KR) selected[category] = (selected[category] + 1) % (int)list.size();
         if (in.down & KL) selected[category] = (selected[category] + (int)list.size() - 1) % (int)list.size();
     }
-    if (in.down & KX) rotation = (rotation + 1) % 4;
+    if ((in.down & KX) && !areaPending) rotation = (rotation + 1) % 4;
 
     Building* under = game.buildAt(cx, cy);
     bool configurable = under && under->team == TeamSharded && !under->constructing &&
@@ -406,18 +408,43 @@ void App::updateGame(const Input& in, float delta) {
         if (mode == Mode::Mine) {
             if (in.down & KA && game.player >= 0) game.units[game.player].mineTile = cy * game.width + cx;
         } else if (mode == Mode::Break) {
-            game.queuePlan(cx, cy, 0, 0, true);
+            // area demolition: A held from a corner to the other, then A to confirm / B to cancel
+            if (in.down & KA) { breakX0 = cx; breakY0 = cy; areaPending = false; }
+            breakX1 = cx; breakY1 = cy;
+            breakDragging = true;
         } else if (in.down & KA) {
             if (!game.queuePlan(cx, cy, (int16_t)selectedBlock(), rotation, false)) { toast = lang.ui("invalid"); toastTime = 60; }
             lastPlaceX = cx; lastPlaceY = cy;
         } else if (lastPlaceX != -9999 && (cx != lastPlaceX || cy != lastPlaceY)) {
-            // a diagonal cursor step is split into two single-axis steps (no hole in the line)
-            if (cx != lastPlaceX && cy != lastPlaceY) dragStep(cx, lastPlaceY);
-            dragStep(cx, cy);
+            // L trace: the cursor path from the last cell, along x then y, one cell per step;
+            // blocks larger than a tile are spaced by their size (Placement line spacing)
+            int sz = kBlocks[selectedBlock()].size;
+            int ax = cx - lastPlaceX, ay = cy - lastPlaceY;
+            if (sz <= 1) {
+                for (auto& c : linePath(lastPlaceX, lastPlaceY, cx, cy)) {
+                    int bx = lastPlaceX, by = lastPlaceY;
+                    dragStep(c.first, c.second);
+                    if (lastPlaceX == bx && lastPlaceY == by) break;  // blocked: the line stops here
+                }
+            } else if (std::abs(ax) >= sz || std::abs(ay) >= sz) {
+                int nx = lastPlaceX + (std::abs(ax) >= sz ? (ax > 0 ? sz : -sz) : 0);
+                int ny = std::abs(ax) >= sz ? lastPlaceY : lastPlaceY + (ay > 0 ? sz : -sz);
+                dragStep(nx, ny);
+            }
         }
     } else {
         lastPlaceX = lastPlaceY = -9999;
+        if (breakDragging) {  // released: one tile breaks at once, a larger area asks for confirmation
+            breakDragging = false;
+            if (breakX0 == breakX1 && breakY0 == breakY1) game.queuePlan(breakX0, breakY0, 0, 0, true);
+            else { areaPending = true; toast = lang.ui("area.confirm"); toastTime = 100000; }
+        }
     }
+    if (areaPending && (in.down & KX)) {  // confirm
+        int n = game.queueArea(breakX0, breakY0, breakX1, breakY1);
+        areaPending = false; toast = lang.ui("area.queued") + " " + std::to_string(n); toastTime = 90;
+    }
+    if (in.down & KB && areaPending) { areaPending = false; toastTime = 0; return; }
     if (in.down & KB) {
         if (conf) configuring = -1;
         else game.queuePlan(cx, cy, 0, 0, true);
@@ -1405,6 +1432,13 @@ void App::drawWorld() {
         } else {
             worldToScreen(*this, cx * tilesize, cy * tilesize, sx, sy);
             gfx::rectLine(sx - 9, sy - 9, 18, 18, 1.5f, mode == Mode::Break ? kRed : 0x8ae3dfff);
+            if (mode == Mode::Break && (breakDragging || areaPending)) {  // demolition area
+                float ax, ay, bx, by;
+                worldToScreen(*this, std::min(breakX0, breakX1) * tilesize - tilesize / 2, std::max(breakY0, breakY1) * tilesize + tilesize / 2, ax, ay);
+                worldToScreen(*this, std::max(breakX0, breakX1) * tilesize + tilesize / 2, std::min(breakY0, breakY1) * tilesize - tilesize / 2, bx, by);
+                gfx::rect(ax, ay, bx - ax, by - ay, 0xe5545430);
+                gfx::rectLine(ax, ay, bx - ax, by - ay, 1.5f, kRed);
+            }
         }
     }
 }

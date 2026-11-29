@@ -317,6 +317,7 @@ public:
     void updateBuilder(Unit& u, float delta);
     void updateMining(Unit& u, float delta);
     bool queuePlan(int tx, int ty, int16_t block, uint8_t rotation, bool breaking);
+    int queueArea(int x0, int y0, int x1, int y1);  // lot 5: area demolition
     bool canMine(const Unit& u, int tileIdx);
 
     float buildRange = 220.f;      // Vars.buildingRange
@@ -361,6 +362,8 @@ inline int conveyorFrame(const Building& b, float time) {
 
 inline float angleDeg(float x, float y) { float a = std::atan2(y, x) * 57.29578f; return a < 0 ? a + 360.f : a; }
 float moveToward(float angle, float to, float speed);
+int blockGroup(BType t);
+std::vector<std::pair<int, int>> linePath(int x0, int y0, int x1, int y1);
 float angleDist(float a, float b);
 float approach(float from, float to, float amount);
 float lerp(float a, float b, float t);

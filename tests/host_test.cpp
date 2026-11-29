@@ -1312,6 +1312,33 @@ static void testLot4b() {
     CHECK(!h.builds[wall].alive || h.builds[wall].health < hp0, "horizon bombed the graphite press (factory flag) it flew over");
 }
 
+static void testLot5() {
+    // L trace: along x then y, one cell per step
+    auto path = linePath(2, 2, 5, 4);
+    CHECK(path.size() == 5 && path[2] == std::make_pair(5, 2) && path.back() == std::make_pair(5, 4), "L trace (2,2)->(5,4): 3 cells along x then 2 along y");
+    // line replacement within a BlockGroup: copper walls -> titanium walls, belts -> junction; not across groups
+    Game g; arena(g, 40, 30);
+    Building* c = g.core(TeamSharded);
+    c->items.add(I_copper, 500); c->items.add(I_titanium, 500); c->items.add(I_lead, 500);
+    for (int x = 5; x <= 9; x++) g.addBuilding(B_copper_wall, x, 10, TeamSharded, 0);
+    int conv = g.addBuilding(B_conveyor, 5, 12, TeamSharded, 0);
+    (void)conv;
+    int okWalls = 0;
+    for (auto& cell : linePath(4, 10, 9, 10)) if (g.queuePlan(cell.first, cell.second, B_titanium_wall, 0, false)) okWalls++;
+    CHECK(okWalls == 5, "titanium walls queued over the 5 copper walls (same group 'walls')");
+    CHECK(g.validPlace(B_junction, 5, 12, 0, TeamSharded) && !g.validPlace(B_copper_wall, 5, 12, 0, TeamSharded) &&
+          !g.validPlace(B_conduit, 6, 10, 0, TeamSharded), "junction replaces a conveyor; a wall or a conduit cannot");
+    int u = g.spawnUnit(U_alpha, TeamSharded, 7 * tilesize, 11 * tilesize);
+    for (int i = 0; i < 60 * 20 && !g.plans.empty(); i++) g.updateBuilder(g.units[u], 1.f);
+    int ti = 0; for (int x = 5; x <= 9; x++) if (g.buildAt(x, 10) && g.buildAt(x, 10)->block == B_titanium_wall && !g.buildAt(x, 10)->constructing) ti++;
+    CHECK(ti == 5 && g.plans.empty(), "the 5 walls were rebuilt in titanium");
+    // area demolition: every player block of the rectangle, never the core
+    int n = g.queueArea(3, 8, 12, 13);
+    int again = g.queueArea(3, 8, 12, 13);
+    int coreBreak = g.queueArea(35, 25, 39, 29);
+    CHECK(n == 6 && again == 0 && coreBreak == 0, "area demolition queued %d blocks (5 walls + 1 belt), no duplicate, core excluded", n);
+}
+
 int main(int argc, char** argv) {
     testGroundRallyPath();
     testUnitFactories();
@@ -1344,6 +1371,7 @@ int main(int argc, char** argv) {
     testLot3Projectors();
     testLot3Fires();
     testLot4b();
+    testLot5();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

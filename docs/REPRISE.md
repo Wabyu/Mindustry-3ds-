@@ -8,7 +8,7 @@ Point de départ : `3a7cf8a` (0.3.2 avec musique). Lots demandés, dans l'ordre 
 | 2. Industrie et énergie | **fait** (lots 2a, 2b, attribut du cultivateur) | flaques (`Puddles`) de pétrole et leur inflammabilité |
 | 3. Défense | **fait** ([LOT3_0.4.md](LOT3_0.4.md)) | boules de feu, flaques, armure des unités, clignotement des murs ; tourelles Wave/Ripple et suivantes hors périmètre |
 | 4. Unités | **4a + 4b** ([LOT4_0.4.md](LOT4_0.4.md)) : usines (plans multiples), reconstructeur additif, Mono, Poly, Mace, Horizon, ralliement | Crawler, Nova, Atrax, Pulsar ; convoyeurs de charges ; soins des missiles du Poly |
-| 5. Construction | à faire | tracé en L, remplacement en ligne, schémas, démolition de zone, minimap, catalogue, diagnostic |
+| 5. Construction | **partiel** ([LOT5_0.4.md](LOT5_0.4.md)) : tracé en L, pas selon la taille, remplacement en ligne par groupe, démolition de zone confirmée | schémas, minimap tactile (texture dynamique), catalogue des recettes, page de diagnostic |
 | 6. Progression | à faire | tutoriel Ground Zero à objectifs, recherche, noyaux, cargaisons, aperçu des vagues, modes survie et bac à sable, seeds |
 
 Contraintes à garder :
@@ -24,4 +24,4 @@ Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dan
 
 **Sauvegarde.** Le format 5 mémorise le plan, son avancement, l’unité en attente et les ordres de ralliement. Le chargeur accepte aussi les formats 1 à 4.
 
-Suite : lot 5 (construction).
+Suite : fin du lot 5 (schémas, minimap, catalogue), puis lot 6 (progression).

@@ -10,7 +10,8 @@ constexpr uint32_t kMagic = 0x5333444d;  // "MD3S"
 // 1 = Mindustry 3DS 0.2 (raw block ids of that build, see kLegacyV1Blocks)
 // 2 = 0.3: block name table + liquids
 // 3 = 0.4: crafter output liquid slot and reactor heat
-constexpr uint16_t kVersion = 3;
+// 4 = 0.4 lot 3: projector charge, shield buildup, unit status effects, fires
+constexpr uint16_t kVersion = 4;
 
 struct Out {
     std::vector<uint8_t>& d;
@@ -75,6 +76,7 @@ std::vector<uint8_t> saveGame(const Game& g) {
         for (int16_t it : b.bufItem) o.put(it);
         o.put(b.liquid); o.put(b.liquidAmount);
         o.put(b.outLiquid); o.put(b.outAmount); o.put(b.heat);
+        o.put(b.charge); o.put(b.buildup); o.put((uint8_t)b.broken);
     }
     uint16_t nu = 0;
     for (auto& u : g.units) if (u.alive && !u.isPlayer) nu++;
@@ -82,10 +84,14 @@ std::vector<uint8_t> saveGame(const Game& g) {
     for (auto& u : g.units) {
         if (!u.alive || u.isPlayer) continue;
         o.put(u.type); o.put(u.team); o.put(u.x); o.put(u.y); o.put(u.rotation); o.put(u.health); o.put(u.shield);
+        o.put(u.nstatus);
+        for (int k = 0; k < u.nstatus; k++) { o.put(u.statuses[k].id); o.put(u.statuses[k].time); }
     }
     o.put((uint16_t)g.plans.size());
     for (auto& p : g.plans) { o.put((int16_t)p.tx); o.put((int16_t)p.ty); o.put(p.block); o.put(p.rotation); o.put((uint8_t)p.breaking); }
     for (int i = 0; i < ITEM_COUNT; i++) o.put((int32_t)g.itemsDelivered[i]);
+    o.put((uint16_t)g.fires.size());
+    for (auto& f : g.fires) { o.put(f.tile); o.put(f.time); o.put(f.lifetime); }
     return data;
 }
 
@@ -93,7 +99,7 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
     In in{data};
     if (in.get<uint32_t>() != kMagic) return false;
     uint16_t version = in.get<uint16_t>();
-    if (version < 1 || version > 3) return false;
+    if (version < 1 || version > 4) return false;
     int16_t sector = in.get<int16_t>();
     int16_t savedBlocks = in.get<int16_t>();
     if (in.get<int16_t>() != ITEM_COUNT || savedBlocks <= 0) return false;
@@ -186,6 +192,9 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
             if (ol >= 0 && ol < LIQUID_COUNT && oa > 0 && b.def().outputLiquid == ol) { b.outLiquid = ol; b.outAmount = std::min(oa, b.def().liquidCapacity); }
             b.heat = std::clamp(heat, 0.f, 1.f);
         }
+        if (version >= 4) {
+            b.charge = in.get<float>(); b.buildup = std::fmax(0.f, in.get<float>()); b.broken = in.get<uint8_t>() != 0;
+        }
         if (id >= 0) { if ((int)remap.size() <= id) remap.resize(id + 1, -1); remap[id] = idx; }
     }
     for (auto& l : links)
@@ -198,6 +207,13 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         if (type < 0 || type >= UNIT_COUNT) return false;
         int32_t u = ng.spawnUnit(type, team, x, y);
         if (u >= 0) { ng.units[u].rotation = r; ng.units[u].health = h; ng.units[u].shield = s; }
+        if (version >= 4) {
+            uint8_t ns = in.get<uint8_t>();
+            for (int k = 0; k < ns; k++) {
+                int8_t id = in.get<int8_t>(); float t = in.get<float>();
+                if (u >= 0 && id >= 0 && id < STATUS_COUNT && ng.units[u].nstatus < 4) ng.units[u].statuses[ng.units[u].nstatus++] = {id, t};
+            }
+        }
     }
     uint16_t np = in.get<uint16_t>();
     for (int i = 0; i < np && in.ok; i++) {
@@ -207,6 +223,13 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         ng.plans.push_back(p);
     }
     for (int i = 0; i < ITEM_COUNT; i++) ng.itemsDelivered[i] = in.get<int32_t>();
+    if (version >= 4) {
+        uint16_t nf = in.get<uint16_t>();
+        for (int i = 0; i < nf && in.ok; i++) {
+            int32_t t = in.get<int32_t>(); float time = in.get<float>(), life = in.get<float>();
+            if (t >= 0 && t < ng.width * ng.height && ng.fires.size() < 160) ng.fires.push_back({t, time, life, randf() * 40, randf() * 22, 20, randf() * 39});
+        }
+    }
     if (!in.ok) return false;
     for (auto& b : ng.builds) if (b.alive) ng.updateProximity(b.id);
     ng.powerGraphsDirty = true;

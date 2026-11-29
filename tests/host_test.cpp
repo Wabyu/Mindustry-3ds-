@@ -870,6 +870,265 @@ static void testPlastaniumAndCultivator() {
     CHECK(std::fabs(pm / pp - 1.6f) < 0.03f, "cultivator: %.2f crafts on stone, %.2f on moss in 500 ticks (ratio %.3f, expected 1.6)", pp, pm, pm / pp);
 }
 
+// empty map with a far core (no core: Logic.checkGameState ends the game)
+static void arena(Game& g, int w, int h) {
+    emptyMap(g, w, h); g.spawnPlayer = false;
+    g.addBuilding(B_core_shard, w - 3, h - 3, TeamSharded, 0);
+}
+static void feed(Game& g, int b, int item, int n) {
+    Building fake; fake.alive = true; fake.block = B_router; fake.team = TeamSharded; fake.tx = g.builds[b].tx - 2; fake.ty = g.builds[b].ty;
+    for (int i = 0; i < n; i++) if (g.acceptItem(g.builds[b], fake, item)) g.handleItem(g.builds[b], fake, item);
+}
+static int dummy(Game& g, int16_t type, float tx, float ty, float hp = 1e6f) {
+    // a static target: flagged as a player-controlled unit, so the AI neither moves nor shoots it
+    int u = g.spawnUnit(type, TeamCrux, tx * tilesize, ty * tilesize);
+    g.units[u].health = hp; g.units[u].isPlayer = true;
+    return u;
+}
+static int bulletsOf(Game& g, uint8_t team) { int n = 0; for (auto& b : g.bullets) if (b.alive && b.team == team) n++; return n; }
+
+static void testLot3Statuses() {
+    // StatusEffects.burning: 0.167 / tick; wet + shocked: transitionDamage 14; opposites cancel; floor status
+    Game g; arena(g, 40, 30);
+    int a = dummy(g, U_dagger, 10, 10, 1000);
+    g.applyStatus(g.units[a], ST_burning, 600);
+    for (int i = 0; i < 60; i++) g.update(1.f);
+    CHECK(std::fabs((1000 - g.units[a].health) - 0.167f * 60) < 0.2f, "burning: %.2f damage in 60 ticks (0.167/tick)", 1000 - g.units[a].health);
+    g.applyStatus(g.units[a], ST_wet, 200);  // opposite: burning time -= 100 (540 left -> 440), wet not added
+    CHECK(g.units[a].nstatus == 1 && g.units[a].statuses[0].id == ST_burning && std::fabs(g.units[a].statuses[0].time - 440) < 1.5f,
+          "wet on a burning unit: burning shortened to %.0f ticks (time - 200 / 2)", g.units[a].statuses[0].time);
+    int b = dummy(g, U_dagger, 20, 10, 1000);
+    g.applyStatus(g.units[b], ST_wet, 300);
+    float h0 = g.units[b].health;
+    g.applyStatus(g.units[b], ST_shocked, 10);
+    CHECK(std::fabs(h0 - g.units[b].health - 14) < 0.01f && g.units[b].nstatus == 1, "wet + shocked: %.1f reaction damage (transitionDamage 14), shocked is reactive",
+          h0 - g.units[b].health);
+    int c = dummy(g, U_dagger, 30, 10, 1000);
+    g.applyStatus(g.units[c], ST_freezing, 300);
+    g.update(1.f);
+    CHECK(std::fabs(g.units[c].speedMul - 0.6f) < 1e-4 && std::fabs(g.units[c].healthMul - 0.8f) < 1e-4, "freezing: speed x%.2f, health x%.2f",
+          g.units[c].speedMul, g.units[c].healthMul);
+    float hc = g.units[c].health; g.damageUnit(c, 8);
+    CHECK(std::fabs(hc - g.units[c].health - 10) < 1e-3, "frozen unit takes %.1f from an 8 damage hit (/ healthMultiplier 0.8)", hc - g.units[c].health);
+    g.tile(10, 20)->floor = B_shallow_water;
+    int w = dummy(g, U_dagger, 10, 20);
+    g.update(1.f);
+    CHECK(g.hasStatus(g.units[w], ST_wet), "dagger standing in shallow water is wet (Floor.status, 90 ticks)");
+    // save format 4 keeps statuses (static targets are flagged as players, which saves skip)
+    for (auto& u : g.units) u.isPlayer = false;
+    auto bytes = saveGame(g); Game h;
+    bool ok = loadGame(h, bytes);
+    int st = 0; for (auto& u : h.units) if (u.alive) st += u.nstatus;
+    CHECK(ok && st >= 4, "format 4: %d unit status effects restored", st);
+}
+
+static void testLot3Turrets() {
+    // coolant: duo reload 20, consumeCoolant(0.1), coolantMultiplier 5 -> water x(1 + 0.1*0.4*5) = 1.2, cryofluid x1.45
+    int shots[3];
+    for (int k = 0; k < 3; k++) {
+        Game g; arena(g, 40, 30);
+        int duo = g.addBuilding(B_duo, 10, 10, TeamSharded, 0);
+        dummy(g, U_dagger, 18, 10);
+        int used = 0;
+        for (int i = 0; i < 1200; i++) {
+            if (g.builds[duo].totalAmmo < 4) { used += g.builds[duo].totalAmmo; feed(g, duo, I_copper, 10); used -= g.builds[duo].totalAmmo; }
+            if (k == 1) topUp(g.builds[duo], L_water, 10);
+            if (k == 2) topUp(g.builds[duo], L_cryofluid, 10);
+            g.update(1.f);
+        }
+        shots[k] = -used - g.builds[duo].totalAmmo;
+    }
+    CHECK(std::abs(shots[1] * 100 / shots[0] - 120) <= 3 && std::abs(shots[2] * 100 / shots[0] - 145) <= 4,
+          "duo coolant: %d shots dry, %d with water (x1.2), %d with cryofluid (x1.45)", shots[0], shots[1], shots[2]);
+    {   // a duo accepts water and cryofluid from a conduit, not oil
+        Game g; arena(g, 20, 20);
+        int duo = g.addBuilding(B_duo, 10, 10, TeamSharded, 0);
+        int cd = g.addBuilding(B_conduit, 9, 10, TeamSharded, 0);
+        CHECK(g.acceptLiquid(g.builds[duo], g.builds[cd], L_water) && g.acceptLiquid(g.builds[duo], g.builds[cd], L_cryofluid) &&
+              !g.acceptLiquid(g.builds[duo], g.builds[cd], L_oil) && !g.acceptLiquid(g.builds[duo], g.builds[cd], L_slag),
+              "duo coolant filter: water, cryofluid; no oil (flammable), no slag (hot)");
+    }
+    {   // salvo: 4 shots 3 ticks apart, consumeAmmoOnce = false (one round per bullet)
+        Game g; arena(g, 60, 30);
+        int sv = g.addBuilding(B_salvo, 10, 10, TeamSharded, 0);
+        feed(g, sv, I_graphite, 5);
+        int ammo0 = g.builds[sv].totalAmmo;
+        dummy(g, U_dagger, 30, 10);
+        int maxB = 0, firstFrame = -1, lastFrame = -1;
+        for (int i = 0; i < 200 && lastFrame < 0; i++) {
+            int before = bulletsOf(g, TeamSharded);
+            g.update(1.f);
+            int now = bulletsOf(g, TeamSharded);
+            if (now > before && firstFrame < 0) firstFrame = i;
+            maxB = std::max(maxB, now);
+            if (firstFrame >= 0 && maxB == 4 && lastFrame < 0) lastFrame = i;
+        }
+        CHECK(ammo0 == 20 && maxB == 4 && lastFrame - firstFrame == 9 && g.builds[sv].totalAmmo == 16,
+              "salvo: volley of %d bullets over %d ticks (shotDelay 3), ammo %d -> %d", maxB, lastFrame - firstFrame, ammo0, g.builds[sv].totalAmmo);
+    }
+    {   // scorch: flames pierce, burn (status 240 ticks); coal ammo x3
+        Game g; arena(g, 40, 30);
+        int sc = g.addBuilding(B_scorch, 10, 10, TeamSharded, 0);
+        feed(g, sc, I_coal, 5);
+        int a = dummy(g, U_dagger, 14, 10), b = dummy(g, U_dagger, 16, 10);
+        for (int i = 0; i < 60; i++) g.update(1.f);
+        CHECK(g.builds[sc].totalAmmo < 15 && g.hasStatus(g.units[a], ST_burning) && g.hasStatus(g.units[b], ST_burning) && g.units[b].health < 1e6f,
+              "scorch: flames pierced both daggers and set them burning");
+    }
+    {   // lancer: 6 power/tick, 40 tick charge, laser 140 damage, pierceCap 4; plastanium wall absorbs it
+        Game g; arena(g, 60, 30);
+        int ln = poweredBlock(g, B_lancer, 10, 10);
+        int us[5];
+        for (int k = 0; k < 5; k++) us[k] = dummy(g, U_dagger, 16 + k * 2, 10);
+        int firstHit = -1;
+        for (int i = 0; i < 200; i++) {
+            g.update(1.f);
+            if (firstHit < 0 && g.units[us[0]].health < 1e6f) firstHit = i;
+        }
+        int hitN = 0; for (int k = 0; k < 5; k++) if (g.units[us[k]].health < 1e6f) hitN++;
+        float dmg = 1e6f - g.units[us[0]].health;
+        CHECK(hitN == 4, "lancer laser pierced %d of 5 daggers in a line (pierceCap 4)", hitN);
+        CHECK(firstHit >= 40 && std::fmod(dmg, 140.f) < 1e-2, "lancer: first hit after %d ticks (charge 40), %.0f damage (140 per shot)", firstHit, dmg);
+        Game n; arena(n, 60, 30);
+        int l2 = n.addBuilding(B_lancer, 10, 10, TeamSharded, 0);
+        int d2 = dummy(n, U_dagger, 16, 10);
+        for (int i = 0; i < 300; i++) n.update(1.f);
+        CHECK(n.units[d2].health == 1e6f && n.status(n.builds[l2]).reason == Reason::NoPower, "unpowered lancer does not fire (status: no power)");
+        Game w; arena(w, 60, 30);
+        poweredBlock(w, B_lancer, 10, 10);
+        int pw = w.addBuilding(B_plastanium_wall, 14, 10, TeamCrux, 0);
+        int d3 = dummy(w, U_dagger, 18, 10);
+        for (int i = 0; i < 200; i++) w.update(1.f);
+        CHECK(w.units[d3].health == 1e6f, "plastanium wall (absorbLasers) stopped the laser before the dagger");
+        (void)pw;
+    }
+    {   // arc: lightning (damage 20, length 25) hits ground units, not air; wet targets take the shock reaction
+        Game g; arena(g, 60, 30);
+        poweredBlock(g, B_arc, 10, 10);
+        int d = dummy(g, U_dagger, 16, 10);
+        int f = dummy(g, U_flare, 16, 12);
+        g.units[f].vx = g.units[f].vy = 0;
+        for (int i = 0; i < 120; i++) { g.units[f].x = 16 * tilesize; g.units[f].y = 12 * tilesize; g.update(1.f); }
+        CHECK(g.units[d].health < 1e6f && g.units[f].health == 1e6f && !g.bolts.empty() + 1, "arc: lightning hit the dagger (%.0f damage), not the flare",
+              1e6f - g.units[d].health);
+    }
+}
+
+static void testLot3Walls() {
+    // phase wall: chanceDeflect 10 / damage; surge wall: 5% lightning
+    Game g; arena(g, 60, 30);
+    int pw = g.addBuilding(B_phase_wall, 20, 10, TeamSharded, 0);
+    BulletDef bd = kUnits[U_dagger].weapon.bullet;
+    bd.damage = 20;  // chanceDeflect 10 / damage 20 -> 50% deflected (a dagger bullet, 9 damage, always is)
+    int deflected = 0, n = 200;
+    for (int k = 0; k < n; k++) {
+        g.builds[pw].health = g.builds[pw].def().health;
+        g.bullets.clear();
+        g.createBullet(bd, TeamCrux, 17 * tilesize, 10 * tilesize, 0, -1);
+        for (int i = 0; i < 20 && !g.bullets.empty() && g.bullets[0].alive; i++) g.updateBullets(1.f);
+        if (!g.bullets.empty() && g.bullets[0].team == TeamSharded) deflected++;
+    }
+    CHECK(deflected > n * 35 / 100 && deflected < n * 65 / 100, "phase wall deflected %d of %d dagger bullets (chance 10/20)", deflected, n);
+    Game s; arena(s, 60, 30);
+    int sw = s.addBuilding(B_surge_wall, 20, 10, TeamSharded, 0);
+    int bolts = 0;
+    for (int k = 0; k < 400; k++) {
+        s.builds[sw].health = s.builds[sw].def().health;
+        s.bolts.clear();
+        s.createBullet(bd, TeamCrux, 17 * tilesize, 10 * tilesize, 0, -1);
+        for (int i = 0; i < 20; i++) s.updateBullets(1.f);
+        if (!s.bolts.empty()) bolts++;
+    }
+    CHECK(bolts >= 8 && bolts <= 36, "surge wall: lightning on %d of 400 hits (lightningChance 0.05)", bolts);
+}
+
+static void testLot3Projectors() {
+    // mender: reload 200, healPercent 4 (+4 with silicon, range 40 + 20)
+    Game g; arena(g, 60, 40);
+    int m = poweredBlock(g, B_mender, 10, 10);
+    int wall = g.addBuilding(B_copper_wall, 13, 10, TeamSharded, 0);
+    float maxh = g.builds[wall].def().health;
+    g.builds[wall].health = 10;
+    int heals = 0; float last = 10;
+    for (int i = 0; i < 1300; i++) { g.update(1.f); if (g.builds[wall].health > last + 0.01f) { heals++; last = g.builds[wall].health; } }
+    CHECK(heals >= 5 && heals <= 6 && std::fabs(g.builds[wall].health - 10 - heals * maxh * 0.04f) < 0.5f,
+          "mender: %d heals of 4%% in 1300 ticks (reload 200, heat warmup), wall at %.1f", heals, g.builds[wall].health);
+    feed(g, m, I_silicon, 2);
+    float before = g.builds[wall].health = 10;
+    for (int i = 0; i < 400; i++) g.update(1.f);
+    CHECK(g.builds[wall].health - before > maxh * 0.04f * 1.5f, "silicon boost: heal per cycle up to 8%% (phaseBoost 4)");
+    // overdrive projector: graphite press in range crafts x1.5
+    Game o; arena(o, 60, 40);
+    poweredBlock(o, B_overdrive_projector, 20, 20);
+    int pin = o.addBuilding(B_graphite_press, 24, 20, TeamSharded, 0);
+    int pout = o.addBuilding(B_graphite_press, 50, 20, TeamSharded, 0);
+    for (int i = 0; i < 900; i++) {
+        for (int p : {pin, pout}) if (o.builds[p].items.amount[I_coal] < 4) feed(o, p, I_coal, 4);
+        o.builds[pin].items.amount[I_graphite] = 0; o.builds[pout].items.amount[I_graphite] = 0;
+        o.update(1.f);
+    }
+    float tsIn = o.builds[pin].timeScale, tsOut = o.builds[pout].timeScale;
+    CHECK(std::fabs(tsIn - 1.5f) < 1e-4 && tsOut == 1.f, "overdrive: timeScale %.2f in range, %.2f outside", tsIn, tsOut);
+    // force projector: absorbs enemy bullets, breaks at 750 buildup, recovers
+    Game f; arena(f, 80, 60);
+    int fp = poweredBlock(f, B_force_projector, 30, 30);
+    for (int i = 0; i < 200; i++) f.update(1.f);  // warmup, radius grows
+    BulletDef bd = kUnits[U_dagger].weapon.bullet;
+    f.createBullet(bd, TeamCrux, 30 * tilesize + 60, 30 * tilesize, 180, -1);
+    f.update(1.f);
+    CHECK(std::fabs(f.builds[fp].buildup - bd.damage) < 0.5f && bulletsOf(f, TeamCrux) == 0, "force projector absorbed a %.0f damage bullet: buildup %.1f",
+          bd.damage, f.builds[fp].buildup);
+    f.builds[fp].buildup = 760;
+    f.update(1.f);
+    CHECK(f.builds[fp].broken && f.status(f.builds[fp]).reason == Reason::ShieldBroken, "shield broken above 750 buildup");
+    int t = 0;
+    while (f.builds[fp].broken && t < 5000) { f.update(1.f); t++; }
+    CHECK(!f.builds[fp].broken && t > 1900 && t < 2300, "shield back after %d ticks (750 / cooldownBrokenBase 0.35)", t);
+    auto bytes = saveGame(f); Game r;
+    f.builds[fp].buildup = 123;
+    bytes = saveGame(f);
+    CHECK(loadGame(r, bytes) && std::fabs(r.buildAt(30, 30)->buildup - 123) < 1e-3, "format 4: shield buildup restored");
+    // segment: shoots down enemy bullets (bulletDamage 30 > dagger bullet 20)
+    Game s; arena(s, 60, 40);
+    poweredBlock(s, B_segment, 20, 20);
+    for (int i = 0; i < 10; i++) s.update(1.f);
+    s.createBullet(bd, TeamCrux, 20 * tilesize + 100, 20 * tilesize + 30, 200, -1);
+    for (int i = 0; i < 30 && bulletsOf(s, TeamCrux); i++) s.update(1.f);
+    CHECK(bulletsOf(s, TeamCrux) == 0, "segment destroyed the incoming dagger bullet");
+    // parallax: pulls a flying flare toward the turret and damages it 0.3 / tick (same flight without power for reference)
+    float fx[2], fh = 0;
+    for (int k = 0; k < 2; k++) {
+        Game p; arena(p, 80, 60);
+        if (k == 0) poweredBlock(p, B_parallax, 20, 20); else p.addBuilding(B_parallax, 20, 20, TeamSharded, 0);
+        int fl = p.spawnUnit(U_flare, TeamCrux, 40 * tilesize, 20 * tilesize);
+        p.units[fl].health = 1e6f;
+        for (int i = 0; i < 90; i++) p.update(1.f);
+        fx[k] = p.units[fl].x;
+        if (k == 0) fh = 1e6f - p.units[fl].health;
+    }
+    // damage only while the beam is on target: after retargeting (5 ticks), turning (10 deg/tick) and inside the 240 range
+    CHECK(fx[0] < fx[1] - 4 && fh > 0.3f * 30 && fh <= 0.3f * 90 + 0.01f,
+          "parallax pulled the flare %.1f units back and dealt %.1f damage (0.3/tick while locked)", fx[1] - fx[0], fh);
+}
+
+static void testLot3Fires() {
+    Game g; arena(g, 40, 30);
+    g.createFire(5, 5);
+    int t = 0;
+    while (!g.fires.empty() && t < 400) { g.update(1.f); t++; }
+    CHECK(t > 90 && t < 140, "fire on bare stone burnt out after %d ticks (no fuel: 9x faster)", t);
+    int c = g.addBuilding(B_container, 20, 15, TeamSharded, 0);
+    g.builds[c].items.add(I_coal, 300);
+    float flam = g.flammability(20, 15);
+    g.createFire(20, 15);
+    int d = dummy(g, U_dagger, 18, 14, 1000);
+    for (int i = 0; i < 600; i++) { g.units[d].x = 20 * tilesize; g.units[d].y = 15 * tilesize; g.update(1.f); }
+    CHECK(std::fabs(flam - 3.f) < 1e-3 && g.fires.size() >= 2, "coal container: flammability %.1f, the fire spread to %d tiles", flam, (int)g.fires.size());
+    CHECK(g.builds[c].health < g.builds[c].def().health && g.hasStatus(g.units[d], ST_burning), "fire damaged the container and set the dagger burning");
+    auto bytes = saveGame(g); Game h;
+    CHECK(loadGame(h, bytes) && h.fires.size() == g.fires.size(), "format 4: %d fires restored", (int)h.fires.size());
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) romfs = argv[1];
     testDrillToCore();
@@ -894,6 +1153,11 @@ int main(int argc, char** argv) {
     testLot2a();
     testLot2b();
     testPlastaniumAndCultivator();
+    testLot3Statuses();
+    testLot3Turrets();
+    testLot3Walls();
+    testLot3Projectors();
+    testLot3Fires();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

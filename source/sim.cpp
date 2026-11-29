@@ -512,6 +512,10 @@ bool Game::acceptLiquid(const Building& b, const Building& source, int liquid) c
         case BType::LiquidRouter:
             return sameOrEmpty;
         default:
+            if (d.coolantAmount > 0) {  // ConsumeCoolant filter: coolant, liquid, temperature <= 0.5, flammability < 0.1
+                const LiquidDef& l = kLiquids[liquid];
+                return sameOrEmpty && l.coolant && l.temperature <= 0.5f && l.flammability < 0.1f;
+            }
             return d.consumeLiquid == liquid;  // Building.acceptLiquid: consumesLiquid(liquid)
     }
 }
@@ -660,10 +664,42 @@ static void updateStackConveyor(Game& g, Building& b, float delta) {
 
 static int peekAmmo(const Building& b) { return b.ammo.empty() ? -1 : b.ammo.back().item; }
 
+// Turret.peekAmmo: ItemTurret top ammo entry, PowerTurret.shootType
+static const BulletDef* peekBullet(const Building& b) {
+    const BlockDef& d = b.def();
+    if (d.type == BType::PowerTurret) return d.nammo ? &d.ammo[0].bullet : nullptr;
+    int a = peekAmmo(b);
+    for (int i = 0; i < d.nammo; i++) if (d.ammo[i].item == a) return &d.ammo[i].bullet;
+    return nullptr;
+}
+static bool turretHasAmmo(const Building& b) { return b.def().type == BType::PowerTurret || !b.ammo.empty(); }
+static void useAmmo(Building& b) {  // ItemTurret.useAmmo (ammoPerShot 1); PowerTurret: free
+    if (b.def().type != BType::ItemTurret || b.ammo.empty()) return;
+    AmmoEntry& e = b.ammo.back();
+    e.amount -= 1; b.totalAmmo -= 1;
+    if (e.amount <= 0) b.ammo.pop_back();
+}
+
+// Turret.bullet
+static void turretBullet(Game& g, Building& b, int32_t idx, const BulletDef& bd) {
+    const BlockDef& d = b.def();
+    if (!d.consumeAmmoOnce && !turretHasAmmo(b)) return;
+    float x = b.tx * tilesize + (d.size % 2 == 0 ? tilesize / 2 : 0);
+    float y = b.ty * tilesize + (d.size % 2 == 0 ? tilesize / 2 : 0);
+    float ang = b.turretRotation + (randf() * 2 - 1) * d.inaccuracy;
+    float rad = b.turretRotation * 0.0174533f;
+    float sx = x + std::cos(rad) * (d.size * tilesize / 2.f);
+    float sy = y + std::sin(rad) * (d.size * tilesize / 2.f);
+    g.createBullet(bd, b.team, sx, sy, ang, -1 - idx, b.aimX, b.aimY);
+    b.recoil = 1;
+    if (!d.consumeAmmoOnce) useAmmo(b);
+}
+
 static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
     const BlockDef& d = b.def();
     float x = b.tx * tilesize + (d.size % 2 == 0 ? tilesize / 2 : 0);
     float y = b.ty * tilesize + (d.size % 2 == 0 ? tilesize / 2 : 0);
+    float eff = d.type == BType::PowerTurret ? b.powerStatus : 1.f;  // baseReloadSpeed() = efficiency
     b.recoil = approach(b.recoil, 0, delta / d.reload);
     // validateTarget
     if (b.targetUnit >= 0) {
@@ -673,7 +709,7 @@ static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
     }
     if (b.targetBuild >= 0 && (!g.builds[b.targetBuild].alive || g.builds[b.targetBuild].team == b.team)) b.targetBuild = -1;
     if (timer(b.targetTimer, 20.f, delta) || (b.targetUnit < 0 && b.targetBuild < 0 && b.targetTimer == 0)) {
-        // Units.bestTarget: closest enemy unit matching air/ground filters, else building
+        // Units.bestTarget: closest enemy unit matching air/ground filters
         float bestD = 1e30f; int best = -1;
         for (size_t i = 0; i < g.units.size(); i++) {
             Unit& u = g.units[i];
@@ -687,35 +723,49 @@ static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
         b.targetUnit = best;
         b.targetBuild = -1;
     }
-    bool has = !b.ammo.empty();
+    // ShootPattern: queued bullets (shotDelay / firstShotDelay, Time.run)
+    if (b.queued > 0) {
+        b.shotTimer -= delta;
+        while (b.queued > 0 && b.shotTimer <= 0) {
+            const BulletDef* bd = peekBullet(b);
+            b.queued--;
+            if (bd) turretBullet(g, b, idx, *bd);
+            b.shotTimer += d.shotDelay;
+        }
+    }
+    bool has = turretHasAmmo(b);
+    const BulletDef* cur = has ? peekBullet(b) : nullptr;
+    // Turret.updateReload
     if (has && b.reloadCounter < d.reload) {
-        int a = peekAmmo(b);
-        float rm = 1;
-        for (int i = 0; i < d.nammo; i++) if (d.ammo[i].item == a) rm = d.ammo[i].bullet.reloadMultiplier;
-        b.reloadCounter += delta * rm;
+        b.reloadCounter += delta * (cur ? cur->reloadMultiplier : 1.f) * eff;
+        b.reloadCounter = std::fmin(b.reloadCounter, d.reload);
+    }
+    // ReloadTurret.updateCooling: coolant.amount * efficiency * edelta * heatCapacity * coolantMultiplier
+    if (d.coolantAmount > 0 && b.reloadCounter < d.reload && eff > 0 && b.liquid >= 0 && b.liquidAmount > 0) {
+        float ed = eff * delta;
+        float ce = std::fmin(b.liquidAmount / (d.coolantAmount * ed), 1.f);
+        float cap = kLiquids[b.liquid].heatCapacity;
+        b.liquidAmount = std::fmax(0.f, b.liquidAmount - d.coolantAmount * ed);
+        g.liquidConsumed += std::fmin(d.coolantAmount * ed, d.coolantAmount * ed * ce);
+        b.reloadCounter += d.coolantAmount * ce * ed * cap * d.coolantMultiplier;
     }
     if (b.targetUnit < 0) return;
     Unit& t = g.units[b.targetUnit];
+    b.aimX = t.x; b.aimY = t.y;
+    bool charging = b.queued > 0 && d.firstShotDelay > 0;
     float targetRot = angleDeg(t.x - x, t.y - y);
-    b.turretRotation = moveToward(b.turretRotation, targetRot, d.rotateSpeed * delta);
-    if (angleDist(b.turretRotation, targetRot) < d.shootCone && has && b.reloadCounter >= d.reload) {
-        int a = peekAmmo(b);
-        const BulletDef* bd = nullptr;
-        for (int i = 0; i < d.nammo; i++) if (d.ammo[i].item == a) bd = &d.ammo[i].bullet;
-        if (bd) {
-            for (int s = 0; s < std::max(1, d.shots); s++) {
-                float ang = b.turretRotation + (randf() * 2 - 1) * d.inaccuracy;
-                float rad = b.turretRotation * 0.0174533f;
-                float sx = x + std::cos(rad) * (d.size * tilesize / 2.f);
-                float sy = y + std::sin(rad) * (d.size * tilesize / 2.f);
-                g.createBullet(*bd, b.team, sx, sy, ang, -1 - idx, t.x, t.y);
-            }
-            // ItemTurret.useAmmo (consumeAmmoOnce)
-            AmmoEntry& e = b.ammo.back();
-            e.amount -= 1; b.totalAmmo -= 1;
-            if (e.amount <= 0) b.ammo.pop_back();
-            b.recoil = 1;
+    if (!charging) b.turretRotation = moveToward(b.turretRotation, targetRot, d.rotateSpeed * delta);  // moveWhileCharging = false
+    if (angleDist(b.turretRotation, targetRot) < d.shootCone && has && b.reloadCounter >= d.reload && !charging && cur) {
+        // Turret.shoot
+        if (d.firstShotDelay > 0) g.addEffect(x, y, 0xa9d8ff, d.size * 4.f, d.firstShotDelay, 7);  // chargeEffect
+        b.queued = std::max(1, d.shots);
+        b.shotTimer = d.firstShotDelay;
+        while (b.queued > 0 && b.shotTimer <= 0) {
+            b.queued--;
+            turretBullet(g, b, idx, *cur);
+            b.shotTimer += d.shotDelay;
         }
+        if (d.consumeAmmoOnce) useAmmo(b);
         b.reloadCounter = std::fmod(b.reloadCounter, d.reload);
     }
 }
@@ -723,6 +773,12 @@ static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
 void Game::updateBuilding(int32_t idx, float delta) {
     Building& b = builds[idx];
     if (!b.alive || b.constructing) return;
+    // Building.update: overdrive timeScale, delta() = Time.delta * timeScale
+    if (b.timeScaleDuration > 0) {
+        b.timeScaleDuration -= delta;
+        if (b.timeScaleDuration <= 0) b.timeScale = 1;
+    }
+    delta *= b.timeScale;
     switch (b.def().type) {
         case BType::Conveyor: updateConveyor(*this, b, delta); break;
         case BType::StackConveyor: updateStackConveyor(*this, b, delta); break;
@@ -734,7 +790,9 @@ void Game::updateBuilding(int32_t idx, float delta) {
         case BType::Separator: updateSeparator(*this, b, delta); break;
         case BType::Reactor: updateReactor(*this, b, delta); break;
         case BType::ConsumeGen: updateGenerator(*this, b, delta); break;
-        case BType::ItemTurret: updateTurret(*this, b, idx, delta); break;
+        case BType::ItemTurret: case BType::PowerTurret: updateTurret(*this, b, idx, delta); break;
+        case BType::TractorBeam: case BType::PointDefense: case BType::MendProjector:
+        case BType::OverdriveProjector: case BType::ForceProjector: updateDefense(b, idx, delta); break;
         case BType::Pump: case BType::Conduit: case BType::LiquidRouter:
             updateLiquidBlock(*this, b, delta);
             break;
@@ -1069,6 +1127,13 @@ StatusInfo Game::status(const Building& b) const {
         case BType::ItemTurret:
             if (b.ammo.empty()) return {Status::NoInput, Reason::NoAmmo, -1, 0};
             return s;
+        case BType::PowerTurret: case BType::TractorBeam: case BType::PointDefense:
+        case BType::MendProjector: case BType::OverdriveProjector: case BType::ForceProjector:
+            if (b.powerStatus <= 0.001f) return {Status::NoInput, Reason::NoPower, -1, 0};
+            if (d.type == BType::ForceProjector && b.broken) return {Status::NoOutput, Reason::ShieldBroken, -1, b.buildup / d.shieldHealth};
+            if (b.powerStatus < 0.999f) return {Status::NoOutput, Reason::LowPower, -1, b.powerStatus};
+            if (d.type == BType::ForceProjector) return {Status::Active, Reason::None, -1, b.buildup / d.shieldHealth};
+            return s;
         case BType::Battery: {
             // Battery.status(): power.status = stored fraction
             float f = d.powerBuffer > 0 ? b.powerStored / d.powerBuffer : 0;
@@ -1106,6 +1171,9 @@ void Game::update(float delta) {
     if (flowDirty && flowTimer <= 0) { updateFlowField(); flowDirty = false; flowTimer = 90; }
     updateUnits(delta);
     updateBullets(delta);
+    if (!fires.empty()) updateFires(delta);
+    for (auto& bo : bolts) bo.time += delta;
+    bolts.erase(std::remove_if(bolts.begin(), bolts.end(), [](const Bolt& b) { return b.time >= b.life; }), bolts.end());
     for (auto& e : effects) e.time += delta;
     effects.erase(std::remove_if(effects.begin(), effects.end(), [](const Effect& e) { return e.time >= e.life; }), effects.end());
 

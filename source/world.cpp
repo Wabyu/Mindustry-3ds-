@@ -652,6 +652,9 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
             int a = itemTurretAmmo(d, item);
             return a >= 0 && b.totalAmmo + d.ammo[a].bullet.ammoMultiplier <= d.maxAmmo;
         }
+        case BType::MendProjector: case BType::OverdriveProjector: case BType::ForceProjector:
+            // consumeItem(...).boost(): the optional phase fabric / silicon booster
+            return item == d.boostItem && b.items.amount[item] < d.itemCapacity;
         case BType::Core:
             return true;  // campaign rules: coreIncinerates
         case BType::Storage:

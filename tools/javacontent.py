@@ -210,6 +210,8 @@ class ClassIndex:
         # constructor statements (e.g. Conveyor: rotate = true; itemCapacity = capacity)
         ctor = []
         cm = re.search(r"^ {4}public\s+%s\s*\(\s*String\s+\w+\s*\)\s*\{" % cls, src, re.M)
+        if not cm:  # content classes without a name (bullets): first constructor
+            cm = re.search(r"^ {4}public\s+%s\s*\([^)]*\)\s*\{" % cls, src, re.M)
         if cm:
             ob = cm.end() - 1
             ctor = split_top(src[ob + 1:match_brace(src, ob)], ";")
@@ -292,7 +294,7 @@ def assignments(statements, env):
     """Yield (key, value) for simple `a = b = expr` statements."""
     for st in statements:
         m = re.match(r"^([\w.]+(?:\s*=\s*[\w.]+)*)\s*=\s*(.+)$", st, re.S)
-        if not m or "==" in st.split("=", 1)[0] or st.lstrip().startswith(("if", "for")):
+        if not m or "==" in st.split("=", 1)[0] or re.match(r"(if|for|while)\b", st.lstrip()):
             continue
         targets = [t.strip() for t in re.split(r"\s*=\s*", m.group(1))]
         rhs = m.group(2).strip()

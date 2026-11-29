@@ -85,6 +85,14 @@ void Game::createBullet(const BulletDef& def, uint8_t team, float x, float y, fl
     if (bullets.size() > 400) return;
     Bullet b;
     b.alive = true; b.team = team; b.x = x; b.y = y; b.def = def; b.owner = owner;
+    // BulletType.damageMultiplier: unit status (overdrive...) multiplies the damage of its bullets
+    b.damage = def.damage * (owner >= 0 && owner < (int32_t)units.size() ? units[owner].damageMul : 1.f);
+    b.rotation = angle;
+    if (def.kind == 3) { laser(b); return; }  // LaserBulletType.init: instant line, then only drawn
+    if (def.kind == 4) {                     // LightningBulletType.init: Lightning.create
+        lightning(team, 0xa9d8ff, b.damage, x, y, angle, def.lightningLength, &def, def.collidesAir);
+        return;
+    }
     float r = angle * 0.0174533f;
     b.vx = std::cos(r) * def.speed; b.vy = std::sin(r) * def.speed;
     b.targetX = aimX; b.targetY = aimY;
@@ -93,6 +101,7 @@ void Game::createBullet(const BulletDef& def, uint8_t team, float x, float y, fl
         float dist = std::sqrt(dx * dx + dy * dy);
         b.def.lifetime = std::fmin(def.lifetime, dist / std::fmax(0.01f, def.speed));
     }
+    if (updatingBullets) { if (pendingBullets.size() < 64) pendingBullets.push_back(b); return; }
     for (auto& o : bullets) if (!o.alive) { o = b; return; }
     bullets.push_back(b);
 }
@@ -100,6 +109,7 @@ void Game::createBullet(const BulletDef& def, uint8_t team, float x, float y, fl
 void Game::damageUnit(int32_t idx, float amount) {
     Unit& u = units[idx];
     if (!u.alive) return;
+    amount /= std::fmax(u.healthMul, 0.0001f);  // Unit.damage: / healthMultiplier
     if (u.shield > 0) { float s = std::fmin(u.shield, amount); u.shield -= s; amount -= s; }
     u.health -= amount;
     u.hitTime = 1;
@@ -147,6 +157,7 @@ static void splash(Game& g, const Bullet& b) {
 }
 
 void Game::updateBullets(float delta) {
+    updatingBullets = true;
     for (auto& b : bullets) {
         if (!b.alive) continue;
         const BulletDef& d = b.def;
@@ -170,7 +181,7 @@ void Game::updateBullets(float delta) {
         b.time += delta;
         bool hit = false;
         if (d.kind == 2) {  // artillery only hits on landing
-            if (b.time >= d.lifetime) { splash(*this, b); b.alive = false; }
+            if (b.time >= d.lifetime) { splash(*this, b); bulletHit(b, b.x, b.y); b.alive = false; }
             continue;
         }
         if (d.kind == 1) {  // FlakBulletType: explodeRange 30 against air units
@@ -179,33 +190,56 @@ void Game::updateBullets(float delta) {
                 float dx = u.x - b.x, dy = u.y - b.y;
                 if (dx * dx + dy * dy < 30.f * 30.f) { hit = true; break; }
             }
-            if (hit) { splash(*this, b); b.alive = false; continue; }
+            if (hit) { splash(*this, b); bulletHit(b, b.x, b.y); b.alive = false; continue; }
         }
+        // BulletComp.collision: hit(), damage + status, removed unless pierce (Bullet.collided)
         for (size_t i = 0; i < units.size() && !hit; i++) {
             Unit& u = units[i];
             if (!u.alive || u.team == b.team) continue;
             bool fly = u.def().flying;
             if ((fly && !d.collidesAir) || (!fly && !d.collidesGround)) continue;
-            float r = u.def().hitSize / 2 + 3;
+            float r = u.def().hitSize / 2 + std::fmax(3.f, d.hitSize / 2);
             float dx = u.x - b.x, dy = u.y - b.y;
-            if (dx * dx + dy * dy < r * r) {
-                damageUnit((int32_t)i, d.damage);
-                splash(*this, b);
-                hit = true;
-            }
+            if (dx * dx + dy * dy >= r * r) continue;
+            bool seen = false;
+            for (int k = 0; k < b.nhit; k++) if (b.hitUnits[k] == (int32_t)i) seen = true;
+            if (seen) continue;
+            splash(*this, b);
+            bulletHit(b, b.x, b.y);
+            damageUnit((int32_t)i, b.damage);
+            hitStatus(u, d);
+            if (!d.pierce) { hit = true; break; }
+            if (b.nhit < 6) b.hitUnits[b.nhit++] = (int32_t)i;
+            if (d.pierceCap > 0 && b.nhit >= d.pierceCap) { hit = true; break; }
         }
         if (!hit && d.collidesGround) {
             int tx = (int)std::floor(b.x / tilesize + 0.5f), ty = (int)std::floor(b.y / tilesize + 0.5f);
             int bi = buildIndexAt(tx, ty);
-            if (bi >= 0 && builds[bi].team != b.team) {
-                damageBuilding(bi, d.damage * d.buildingDamageMultiplier);
-                splash(*this, b);
-                hit = true;
+            if (bi >= 0 && builds[bi].team != b.team && bi != b.lastBuild) {
+                Building& w = builds[bi];
+                if (wallCollision(w, b)) {  // false: deflected by a phase wall
+                    damageBuilding(bi, b.damage * d.buildingDamageMultiplier);
+                    if (d.makeFire && w.alive) createFire(w.tx, w.ty);  // BulletType.hitTile
+                    splash(*this, b);
+                    bulletHit(b, b.x, b.y);
+                    if (!d.pierceBuilding) hit = true; else b.lastBuild = bi;
+                }
             }
         }
-        if (hit) { addEffect(b.x, b.y, 0xffd37f, 3, 10, 0); b.alive = false; continue; }
-        if (b.time >= d.lifetime) { splash(*this, b); b.alive = false; }
+        if (hit) { if (d.kind != 6) addEffect(b.x, b.y, d.kind == 5 ? 0xffc455 : 0xffd37f, 3, 10, 0); b.alive = false; continue; }
+        if (b.time >= d.lifetime) {
+            // despawned(): despawnHit when the bullet has splash or lightning
+            if (d.splashRadius > 0 || d.lightning > 0) { splash(*this, b); bulletHit(b, b.x, b.y); }
+            b.alive = false;
+        }
     }
+    updatingBullets = false;
+    for (auto& nb : pendingBullets) {
+        bool placed = false;
+        for (auto& o : bullets) if (!o.alive) { o = nb; placed = true; break; }
+        if (!placed && bullets.size() <= 400) bullets.push_back(nb);
+    }
+    pendingBullets.clear();
 }
 
 // ---------------------------------------------------------------- units
@@ -237,6 +271,8 @@ void Game::updateUnits(float delta) {
         if (!u.alive) continue;
         const UnitDef& def = u.def();
         if (u.hitTime > 0) u.hitTime -= delta / 9.f;
+        updateStatuses(u, delta);
+        if (!u.alive) continue;
         if (u.isPlayer) continue;  // moved by updatePlayer()
         // --- targeting (AIController.findMainTarget / FlyingAI.findMainTarget)
         u.retarget -= delta;
@@ -278,7 +314,7 @@ void Game::updateUnits(float delta) {
                             float dx = buildX(b) - u.x, dy = buildY(b) - u.y, d2 = dx * dx + dy * dy;
                             float rb = r + b.def().size * tilesize / 2;
                             // turrets are prioritised (TargetPriority.turret)
-                            if (b.def().type == BType::ItemTurret) d2 *= 0.5f;
+                            if (isTurret(b.def().type)) d2 *= 0.5f;
                             if (d2 < rb * rb && d2 < bd) { bd = d2; bb = bi; }
                         }
                 }
@@ -305,7 +341,7 @@ void Game::updateUnits(float delta) {
                 float stop = def.range * 0.8f;
                 if (dist > stop) { mx = dx / dist; my = dy / dist; }
             }
-            float ax = mx * def.speed, ay = my * def.speed;
+            float ax = mx * def.speed * u.speedMul, ay = my * def.speed * u.speedMul;
             u.vx = lerp(u.vx, ax, std::fmin(1.f, def.accel * delta));
             u.vy = lerp(u.vy, ay, std::fmin(1.f, def.accel * delta));
             u.x += u.vx * delta; u.y += u.vy * delta;
@@ -339,6 +375,7 @@ void Game::updateUnits(float delta) {
             }
             Tile* ft = tile(tx, ty);
             float sm = ft ? kBlocks[ft->floor].speedMultiplier : 1.f;
+            sm *= u.speedMul;  // StatusComp.speedMultiplier
             float vx = mx * def.speed * sm * delta, vy = my * def.speed * sm * delta;
             float half = def.hitSize * 0.33f;
             bool movedX = false, movedY = false;
@@ -368,7 +405,7 @@ void Game::updateUnits(float delta) {
         float faceAngle = hasTarget ? angleDeg(tgx - u.x, tgy - u.y) : (mx != 0 || my != 0) ? angleDeg(mx, my) : u.rotation;
         u.rotation = moveToward(u.rotation, faceAngle, def.rotateSpeed * delta);
         float period = def.weapon.mirror ? def.weapon.reload / 2 : def.weapon.reload;
-        u.reload[0] -= delta;
+        u.reload[0] -= delta * u.reloadMul;
         if (hasTarget && u.reload[0] <= 0) {
             float dx = tgx - u.x, dy = tgy - u.y;
             float r = def.range + 8;

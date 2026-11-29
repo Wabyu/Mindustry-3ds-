@@ -16,7 +16,9 @@ enum class BType : uint8_t {
     Pump, Conduit, LiquidRouter,  // liquids
     Unloader, LiquidJunction, LiquidBridge,
     Diode, Separator, Reactor,
-    StackConveyor
+    StackConveyor,
+    PowerTurret, TractorBeam, PointDefense,          // lot 3 turrets
+    MendProjector, OverdriveProjector, ForceProjector
 };
 
 // mindustry.type.Category order
@@ -27,11 +29,23 @@ enum Category : int8_t {
 
 struct Stack { int16_t item; int16_t amount; };
 
+inline bool isTurret(BType t) {
+    return t == BType::ItemTurret || t == BType::PowerTurret || t == BType::TractorBeam || t == BType::PointDefense;
+}
+
 struct BulletDef {
     float speed, damage, lifetime, ammoMultiplier, reloadMultiplier;
     float splashDamage, splashRadius, buildingDamageMultiplier, homingPower;
     bool collidesAir, collidesGround;
-    uint8_t kind;  // 0 basic, 1 flak, 2 artillery
+    uint8_t kind;  // 0 basic, 1 flak, 2 artillery, 3 laser, 4 lightning, 5 plain BulletType (flame)
+    int8_t status; float statusDuration;            // BulletType.status (StatusId, -1 none)
+    bool pierce; int8_t pierceCap; bool pierceBuilding;
+    bool makeFire; int8_t incendAmount; float incendChance, incendSpread;
+    float hitSize, length;                          // LaserBulletType.length
+    int8_t lightning; int16_t lightningLength; float lightningDamage;
+    bool hittable, reflectable, absorbable;
+    float width, height;                            // BasicBulletType sprite size
+    int8_t nodeStatus; float nodeStatusDuration, nodeBuildingDamageMultiplier;  // LightningBulletType.lightningType
 };
 
 struct AmmoDef { int16_t item; BulletDef bullet; };
@@ -80,13 +94,30 @@ struct BlockDef {
     struct Layer { int16_t spr; uint8_t kind; } layers[6]; int nlayers;  // DrawMulti order
     float attrs[4];                                  // Floor.attributes: heat, spores, water, oil
     int8_t attribute; float baseEfficiency, boostScale, maxBoost;  // AttributeCrafter (-1: none)
+    // lot 3: Turret.shoot / coolant, Wall, MendProjector / OverdriveProjector / ForceProjector, PointDefense, TractorBeam
+    float shotDelay, firstShotDelay; bool consumeAmmoOnce; float coolantAmount, coolantMultiplier;
+    float chanceDeflect, lightningChance, lightningDamage; int lightningLength; bool insulated, absorbLasers;
+    float healPercent, phaseBoost, phaseRangeBoost, useTime, speedBoost, speedBoostPhase; int16_t boostItem;
+    float radius, shieldHealth, cooldownNormal, cooldownLiquid, cooldownBrokenBase, phaseRadiusBoost, phaseShieldBoost;
+    float bulletDamage, force, scaledForce, beamDamage;
+    int8_t floorStatus; float floorStatusDuration;  // Floor.status
     // variant: 1 armored (accept from belts/behind only), 2 no leak, 4 plain ItemBridge
 };
 
 struct LiquidDef {
     const char* name;
     uint32_t color;
-    float flammability, temperature;
+    float flammability, temperature, heatCapacity;
+    bool coolant;
+};
+
+// mindustry.type.StatusEffect (ported fields); opposites / affinities are StatusId bit masks
+struct StatusDef {
+    const char* name;
+    uint32_t color;
+    float damage, speedMultiplier, healthMultiplier, damageMultiplier, reloadMultiplier, transitionDamage;
+    bool reactive, permanent;
+    uint32_t opposites, affinities;
 };
 
 struct ItemDef {
@@ -129,5 +160,6 @@ extern const unsigned char kBlockTier[];
 extern const UnitDef kUnits[];
 extern const SectorDef kSectors[];
 extern const LiquidDef kLiquids[];
+extern const StatusDef kStatuses[];
 
 }  // namespace mdt

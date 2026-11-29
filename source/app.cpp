@@ -91,6 +91,11 @@ static const UiString kUi[] = {
     {"st.nofloor", "No liquid under the pump", "Aucun liquide sous la pompe"},
     {"pumping", "pumping", "pompage"},
     {"st.overheat", "Overheating", "Surchauffe"},
+    {"st.shieldbroken", "Shield broken", "Bouclier brisé"},
+    {"shield", "Shield", "Bouclier"},
+    {"charge", "Charge", "Charge"},
+    {"coolant", "coolant", "refroidissement"},
+    {"boost", "boost", "boost"},
     {"heat", "heat", "chaleur"},
     {"reactoralert", "Reactor overheating! Feed cryofluid", "Réacteur en surchauffe ! Ajouter du cryofluide"},
     {"maxlinks", "Too many links (max 10)", "Trop de liens (10 max.)"},
@@ -661,7 +666,27 @@ void App::drawBlock(int block, float sx, float sy, int rot, const Building* b, u
             if (b && b->dominantItem >= 0 && !b->constructing)
                 gfx::sprite(kItems[b->dominantItem].spr, sx, sy, 0, 0.5f, 0.5f);  // drawMineItem-like ore marker
             break;
-        case BType::ItemTurret: {  // DrawTurret: base, then the outlined turret (region + parts)
+        case BType::MendProjector: case BType::OverdriveProjector: {
+            // MendProjector.draw / OverdriveProjector.draw: region, top tinted base -> phase colour, pulsing with heat
+            gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
+            if (b && d.sprTop >= 0 && b->warmup > 0.01f) {
+                uint32_t base = d.type == BType::MendProjector ? 0x84f491 : 0xfeb380, phase = 0xffd59e;
+                float k = b->phaseHeat;
+                auto mix = [&](int sh) { return (uint32_t)lerp((float)((base >> sh) & 255), (float)((phase >> sh) & 255), k); };
+                uint32_t c = (mix(16) << 24) | (mix(8) << 16) | (mix(0) << 8);
+                float a = b->warmup * (std::sin(game.tick / (50.f / 6.2831853f) / 2.f) + 1.f) / 2.f * 0.5f;  // absin(Time.time, 50 / PI2, 1) * 0.5
+                gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, withAlpha(c | 0xff, a), 0);
+            }
+            break;
+        }
+        case BType::ForceProjector:  // region, team region, top (buildup glow)
+            gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
+            if (d.sprTeam >= 0) gfx::sprite(d.sprTeam + (b ? std::min<int>(b->team, 2) : 1), sx, sy, 0, 1, 1, tint, blend);
+            if (b && d.sprTop >= 0 && b->buildup > 0)
+                gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, withAlpha(0xffffffff, b->buildup / d.shieldHealth * 0.75f), 0);
+            break;
+        case BType::ItemTurret: case BType::PowerTurret: case BType::PointDefense: case BType::TractorBeam: {
+            // DrawTurret: base, then the outlined turret (region + parts)
             gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
             float tr = b ? b->turretRotation : 90.f;
             float r = tr * 0.0174533f, rec = b ? -b->recoil * kZoom : 0;
@@ -780,6 +805,7 @@ void App::drawInspect(const Building& b) {
         case Reason::LiquidFull: key = "st.liquidfull"; break;
         case Reason::NoLiquidFloor: key = "st.nofloor"; break;
         case Reason::Overheat: key = "st.overheat"; break;
+        case Reason::ShieldBroken: key = "st.shieldbroken"; break;
         default: key = st.status == Status::Constructing ? "st.building" : "st.active"; break;
     }
     std::string label = lang.ui(key);
@@ -809,6 +835,20 @@ void App::drawInspect(const Building& b) {
         detail = std::string(t) + lang.itemName(b.dominantItem);
     } else if (d.type == BType::ItemTurret) {
         detail = lang.ui("ammo") + " " + std::to_string(b.totalAmmo) + "/" + std::to_string(d.maxAmmo);
+    }
+    if (configuring != b.id) {
+        // lot 3: shield / projector / turret state, appended to the detail line
+        char t[96]; t[0] = 0;
+        if (d.type == BType::ForceProjector)
+            std::snprintf(t, sizeof t, "%s %d/%d", lang.ui("shield").c_str(), (int)std::fmax(0.f, d.shieldHealth + d.phaseShieldBoost * b.phaseHeat - b.buildup),
+                          (int)(d.shieldHealth + d.phaseShieldBoost * b.phaseHeat));
+        else if (d.type == BType::MendProjector)
+            std::snprintf(t, sizeof t, "%s %d%%  %d%%/%.1fs", lang.ui("charge").c_str(), (int)(std::fmin(1.f, b.charge / d.reload) * 100),
+                          (int)(d.healPercent + b.phaseHeat * d.phaseBoost), d.reload / 60.f);
+        else if (d.type == BType::OverdriveProjector)
+            std::snprintf(t, sizeof t, "x%.2f", (d.speedBoost + b.phaseHeat * d.speedBoostPhase) * b.powerStatus);
+        if (t[0]) detail = detail.empty() ? std::string(t) : std::string(t) + "   " + detail;
+        if (d.boostItem >= 0 && b.items.has(d.boostItem)) detail = lang.ui("boost") + " " + lang.itemName(d.boostItem) + "  " + detail;
     }
     if (d.type == BType::Crafter && st.reason != Reason::MissingItem && configuring != b.id && !gs) {
         detail.clear();
@@ -1052,6 +1092,12 @@ void App::drawWorld() {
             gfx::line(sx, sy, mx, my, 1.5f, 0xffd37fc0);
             gfx::rectLine(mx - 8, my - 8, 16, 16, 1, 0xffd37fff);
         }
+        for (int k = 0; k < u.nstatus; k++) {
+            if ((((int)g.tick >> 3) + k + (int)i) % 3) continue;  // effectChance-like flicker
+            uint32_t c = (kStatuses[u.statuses[k].id].color << 8) | 0xff;
+            float ox = std::sin(g.tick * 0.21f + k * 2.f + i) * d.hitSize * 0.6f, oy = std::cos(g.tick * 0.17f + k * 3.f) * d.hitSize * 0.6f;
+            gfx::rect(sx + ox - 1.5f, sy + oy - 1.5f, 3, 3, c);
+        }
         if (u.team == TeamCrux && u.health < d.health) {
             gfx::rect(sx - 8, sy - d.hitSize - 4, 16, 2, 0x000000a0);
             gfx::rect(sx - 8, sy - d.hitSize - 4, 16 * u.health / d.health, 2, kRed);
@@ -1062,15 +1108,87 @@ void App::drawWorld() {
         if (!b.alive) continue;
         worldToScreen(*this, b.x, b.y, sx, sy);
         if (sx < -10 || sx > 410 || sy < -10 || sy > 250) continue;
+        if (b.def.kind == 6) continue;  // lightning nodes are drawn by the bolt
+        if (b.def.kind == 5) {         // plain BulletType (Scorch flames): drawn by its shoot effect, a fading flame
+            float f = b.time / b.def.lifetime, r = (2.f + 5.f * f) * kZoom;
+            gfx::rect(sx - r / 2, sy - r / 2, r, r, withAlpha(f < 0.5f ? 0xffd37fff : 0xff7f50ff, 0.8f * (1 - f)));
+            continue;
+        }
         float rot = angleDeg(b.vx, b.vy) - 90;
         uint32_t back = b.team == TeamCrux ? 0xf25555ff : 0xf9c27aff;  // Pal.bulletYellowBack
         if (SPR_bullet_back >= 0) gfx::sprite(SPR_bullet_back, sx, sy, rot, 0.5f, 0.6f, back, 1);
         gfx::sprite(SPR_bullet, sx, sy, rot, 0.5f, 0.6f, 0xffffffff, 1);
     }
+    // force projector shields (ForceProjector.drawShield: hexagon, team colour, flashes on hits)
+    for (auto& b : g.builds) {
+        if (!b.alive || b.def().type != BType::ForceProjector || b.broken || b.constructing) continue;
+        float rr = g.shieldRadius(b);
+        if (rr < 1) continue;
+        float off = tilesize / 2 * (b.def().size % 2 == 0);
+        worldToScreen(*this, b.tx * tilesize + off, b.ty * tilesize + off, sx, sy);
+        float r = rr * kZoom;
+        if (sx + r < 0 || sx - r > gfx::TopW || sy + r < 0 || sy - r > gfx::H) continue;
+        uint32_t c = kTeamColor[b.team % 3];
+        uint32_t edge = withAlpha(c, 0.55f + 0.45f * std::fmax(0.f, b.shieldHit));
+        for (int k = 0; k < 6; k++) {
+            float a0 = k * 1.0471976f, a1 = (k + 1) * 1.0471976f;
+            gfx::line(sx + std::cos(a0) * r, sy - std::sin(a0) * r, sx + std::cos(a1) * r, sy - std::sin(a1) * r, 1.5f, edge);
+        }
+        // translucent fill: horizontal strips of the hexagon (no triangle primitive in the gfx layer)
+        uint32_t fill = withAlpha(c, 0.12f + 0.15f * std::fmax(0.f, b.shieldHit));
+        float h = r * 0.8660254f;
+        for (float yy = -h; yy < h; yy += 4) {
+            float hw = r - std::fabs(yy + 2) / 0.8660254f * 0.5f;
+            gfx::rect(sx - hw, sy + yy, hw * 2, std::fmin(4.f, h - yy), fill);
+        }
+    }
+    // tractor beams (TractorBeamTurret.draw: laser from the turret to the target, width = strength)
+    for (auto& b : g.builds) {
+        if (!b.alive || b.def().type != BType::TractorBeam || b.time <= 0 || b.targetUnit < 0) continue;
+        Unit& u = g.units[b.targetUnit];
+        if (!u.alive) continue;
+        float ax, ay, bx2, by2;
+        float off = tilesize / 2 * (b.def().size % 2 == 0);
+        worldToScreen(*this, b.tx * tilesize + off, b.ty * tilesize + off, ax, ay);
+        worldToScreen(*this, u.x, u.y, bx2, by2);
+        gfx::line(ax, ay, bx2, by2, 1.f + 2.f * b.strength, withAlpha(0xa9d8ffff, 0.8f));
+    }
+    // fires (FireComp.draw: 40 frames, alpha = warmup / 20)
+    for (auto& f : g.fires) {
+        worldToScreen(*this, (f.tile % g.width) * tilesize, (f.tile / g.width) * tilesize, sx, sy);
+        if (sx < -30 || sx > 430 || sy < -30 || sy > 270) continue;
+        int frame = std::min(7, (int)f.anim / 5);
+        gfx::sprite(SPR_fire0 + frame, sx, sy, 0, 1, 1, withAlpha(0xffffffff, std::fmin(1.f, f.warmup / 20.f)), 0);
+    }
+    // lightning (Fx.lightning: polyline, width shrinking with fout)
+    for (auto& bo : g.bolts) {
+        float fout = 1.f - bo.time / bo.life;
+        for (int k = 0; k + 1 < bo.n; k++) {
+            float ax, ay, bx2, by2;
+            worldToScreen(*this, bo.x[k], bo.y[k], ax, ay);
+            worldToScreen(*this, bo.x[k + 1], bo.y[k + 1], bx2, by2);
+            gfx::line(ax, ay, bx2, by2, 2.5f * fout + 0.5f, withAlpha((bo.color << 8) | 0xff, fout));
+            gfx::line(ax, ay, bx2, by2, 1.f * fout + 0.3f, withAlpha(0xffffffff, fout));
+        }
+    }
     // effects
     for (auto& e : g.effects) {
         worldToScreen(*this, e.x, e.y, sx, sy);
         float f = e.time / e.life;
+        if (e.kind == 3 || e.kind == 6) {  // laser (LaserBulletType.draw) / point defense beam
+            float r = e.angle * 0.0174533f, L = e.len * kZoom;
+            float ex = sx + std::cos(r) * L, ey = sy - std::sin(r) * L;
+            float w = (e.kind == 3 ? 7.5f : 1.5f) * (1.f - f);  // width 15 world units / 2 at our scale
+            gfx::line(sx, sy, ex, ey, w * 1.6f, withAlpha((e.color << 8) | 0xff, 0.4f * (1 - f)));
+            gfx::line(sx, sy, ex, ey, w, withAlpha((e.color << 8) | 0xff, 1 - f));
+            gfx::line(sx, sy, ex, ey, w * 0.4f, withAlpha(0xffffffff, 1 - f));
+            continue;
+        }
+        if (e.kind == 7) {  // turret charge (lancerLaserCharge): growing dot
+            float r = e.size * kZoom * f;
+            gfx::rect(sx - r / 2, sy - r / 2, r, r, withAlpha((e.color << 8) | 0xff, 0.8f));
+            continue;
+        }
         float r = e.size * kZoom * (e.kind ? (0.4f + f) : 1.f);
         uint32_t c = withAlpha((e.color << 8) | 0xff, 1 - f);
         if (e.kind == 0) gfx::rect(sx - r / 2, sy - r / 2, r, r, c);
@@ -1169,9 +1287,9 @@ void App::drawWorld() {
                 float r = rotation * 1.5707963f;
                 gfx::line(sx, sy, sx + std::cos(r) * w * 0.7f, sy - std::sin(r) * w * 0.7f, 2, kAccent);
             }
-            if (d.type == BType::ItemTurret) {
-                // turret range circle (approximated by a square outline)
-                float rr = d.range * kZoom;
+            if (isTurret(d.type) || d.type == BType::MendProjector || d.type == BType::OverdriveProjector || d.type == BType::ForceProjector) {
+                // turret / projector range circle (Drawf.dashCircle)
+                float rr = (d.type == BType::ForceProjector ? d.radius : d.range) * kZoom;
                 for (int k = 0; k < 32; k++) {
                     float a0 = k / 32.f * 6.2831853f, a1 = (k + 1) / 32.f * 6.2831853f;
                     gfx::line(sx + std::cos(a0) * rr, sy + std::sin(a0) * rr, sx + std::cos(a1) * rr, sy + std::sin(a1) * rr, 1, 0xffd37f80);

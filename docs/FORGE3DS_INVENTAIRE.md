@@ -43,7 +43,7 @@ Légende : **présent** · **partiel** · **absent** · **adaptation nécessaire
 | Tracé maintenu, rotation sans repayer | présent | rotation rapide, découpe des diagonales |
 | Routeur, jonction, trieur, portes, pont | présent | |
 | Tapis blindé, pont de phase | présent | 0.4 lot 1 |
-| Convoyeur plastanium | absent | `StackConveyor`, voir REPRISE.md |
+| Convoyeur plastanium | présent | `StackConveyor`, 0.4 lot 3 |
 | Démolir une zone (rectangle) | absent | adaptation possible du « break » rectangulaire de Mindustry |
 | Schémas (copier/coller) | absent | |
 
@@ -57,6 +57,7 @@ Légende : **présent** · **partiel** · **absent** · **adaptation nécessaire
 | Usines d'unités, unités alliées, ralliement | absent | |
 | Survie libre, bac à sable | absent | |
 | Tourelles Duo, Scatter, Hail | présent | |
+| Scorch, Salvo, Lancer, Arc, Parallax, Segment, murs avancés, réparation, accélérateur, bouclier | présent | 0.4 lot 3 : refroidissement, statuts, incendie (`LOT3_0.4.md`) |
 | Sauvegarde automatique | partiel | réglable (2/5/10 min/désactivée), copie `.prev` récupérable ; synchrone |
 | Grandes cartes / agrandissement | adaptation nécessaire | les cartes officielles ont leur taille propre |
 | Banc d'essai et mesures | partiel | FPS et temps CPU dans le menu pause ; pas de banc séparé |

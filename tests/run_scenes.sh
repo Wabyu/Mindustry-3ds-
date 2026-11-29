@@ -4,9 +4,9 @@
 # Needs tex3ds (devkitPro), python3 with Pillow and numpy. Output: build/scenes/*.png
 set -e
 cd "$(dirname "$0")/.."
-TEX3DS=${TEX3DS:-tex3ds} sh tools/atlas_debug.sh
+[ -n "$SKIP_ATLAS" ] || TEX3DS=${TEX3DS:-tex3ds} sh tools/atlas_debug.sh
 mkdir -p build/host build/scenes build/scenes-nosnap
-${CXX:-g++} -std=gnu++17 -O2 -Isource -Ibuild/gen source/world.cpp source/sim.cpp source/units.cpp source/save.cpp \
+${CXX:-g++} -std=gnu++17 -O2 -Isource -Ibuild/gen source/world.cpp source/sim.cpp source/units.cpp source/defense.cpp source/save.cpp \
   source/app.cpp build/gen/content_gen.cpp tests/gfx_host.cpp tests/control_scenes.cpp -o build/host/control_scenes
 ./build/host/control_scenes romfs build/scenes
 ./build/host/control_scenes romfs build/scenes-nosnap nosnap

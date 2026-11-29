@@ -63,6 +63,13 @@ BUILDABLE = {
     "differentialGenerator": "ConsumeGen", "thoriumReactor": "Reactor",
     "steamGenerator": "ConsumeGen",
     "duo": "ItemTurret", "scatter": "ItemTurret", "hail": "ItemTurret",
+    # 0.4 lot 3: defense
+    "scorch": "ItemTurret", "salvo": "ItemTurret", "lancer": "PowerTurret", "arc": "PowerTurret",
+    "parallax": "TractorBeam", "segment": "PointDefense",
+    "plastaniumWall": "Wall", "plastaniumWallLarge": "Wall", "thoriumWall": "Wall", "thoriumWallLarge": "Wall",
+    "phaseWall": "Wall", "phaseWallLarge": "Wall", "surgeWall": "Wall", "surgeWallLarge": "Wall",
+    "mender": "MendProjector", "mendProjector": "MendProjector", "overdriveProjector": "OverdriveProjector",
+    "forceProjector": "ForceProjector",
     "copperWall": "Wall", "copperWallLarge": "Wall",
     "titaniumWall": "Wall", "titaniumWallLarge": "Wall",
     "scrapWall": "Wall", "scrapWallLarge": "Wall", "scrapWallHuge": "Wall",
@@ -78,6 +85,9 @@ VARIANT = {
 }
 # Liquids.java fields ported so far (extensible: add oil, cryofluid, slag...)
 LIQUIDS = ["water", "oil", "cryofluid", "slag"]
+# StatusEffects.java fields ported (unit statuses applied by bullets, fires and floors)
+STATUSES = ["burning", "freezing", "wet", "muddy", "melting", "sapped", "tarred", "shocked", "blasted", "slow"]
+TURRETS = ("ItemTurret", "PowerTurret", "TractorBeam", "PointDefense")
 ENV_FLOOR = {"Floor", "ShallowLiquid", "EmptyFloor", "SteamVent", "AirBlock"}
 ENV_OVERLAY = {"OreBlock", "OverlayFloor", "SpawnBlock"}
 ENV_WALL = {"StaticWall", "StaticTree", "TreeBlock", "TallBlock", "StaticClusterWall"}
@@ -321,7 +331,27 @@ def parse_bullet(up, expr):
     for k, v in jc.assignments(jc.split_top(body, ";"), dict(vals)):
         vals[k] = v
     vals["__class"] = cls
+    if cls == "LightningBulletType" and status_name(vals.get("status")) in (None, "none"):
+        vals["status"] = "StatusEffects.shocked"  # LightningBulletType(): status = shocked
+    if cls == "LaserBulletType" and args and args[0]:  # LaserBulletType(damage): speed 0
+        vals["damage"] = jc.evaluate(args[0], {})
+        vals["speed"] = 0.0
+    if vals.get("lightning", 0) and status_name(vals.get("status")) in (None, "none"):
+        vals["status"] = "StatusEffects.shocked"  # BulletType.init(): lightning -> shocked
+    if isinstance(vals.get("pierceCap"), (int, float)) and vals["pierceCap"] >= 1:
+        vals["pierce"] = True
+    lt = vals.pop("lightningType", None)
+    if isinstance(lt, str) and lt.strip().startswith("new"):
+        vals["__lightning"] = parse_bullet(up, lt)  # LightningBulletType.lightningType (node bullets)
     return vals
+
+
+def status_name(v):
+    if v is None:
+        return None
+    if isinstance(v, jc.Ref):
+        return v.field
+    return str(v).split(".")[-1]
 
 
 def collect_blocks(up, used_env_names):
@@ -346,7 +376,7 @@ def collect_blocks(up, used_env_names):
                 env = {"__reqs": reqs_by_field}
                 b["reqs"] = parse_with(up, args[-1], env, items)
             m = re.match(r"consumeItem\(Items\.(\w+)(?:\s*,\s*(\d+))?\)", st)
-            if m:
+            if m and ".boost()" not in st:
                 b["consumes"].append((items[m.group(1)], int(m.group(2) or 1)))
             m = re.match(r"consumeItems\((.*)\)$", st, re.S)
             if m:
@@ -388,6 +418,15 @@ def collect_blocks(up, used_env_names):
             m = re.match(r"limitRange\(([^)]*)\)$", st)
             if m:  # Turret.limitRange(margin = 9): bullet.lifetime = (range + margin) / speed
                 b["limit_range"] = jc.evaluate(m.group(1), {}) if m.group(1).strip() else 9.0
+            m = re.match(r"shootType\s*=\s*(new .*)$", st, re.S)
+            if m:  # PowerTurret.shootType: a single "ammo" without item
+                b["ammo"].append((None, parse_bullet(up, m.group(1))))
+            m = re.search(r"consumeCoolant\(([^)]*)\)", st)
+            if m:
+                b["coolant"] = jc.evaluate(m.group(1), {}) if m.group(1).strip() else 1.0
+            m = re.search(r"consumeItem\(Items\.(\w+)\)\.boost\(\)", st)
+            if m:  # MendProjector / OverdriveProjector / ForceProjector optional phase or silicon booster
+                b["boost_item"] = items[m.group(1)]
             m = re.match(r"attributes\.set\(Attribute\.(\w+),\s*([^)]*)\)$", st)
             if m:  # Floor.attributes (Attribute.heat / spores / water / oil)
                 b.setdefault("attrs", {})[m.group(1)] = jc.evaluate(m.group(2), {})
@@ -474,8 +513,44 @@ def collect_liquids(up):
         vals, _ = eval_def(up, d)
         m = re.search(r'Color\.valueOf\("([0-9a-fA-F]+)"\)', d.args)
         out.append({"field": d.field, "name": d.name, "color": int(m.group(1)[:6], 16) if m else 0xffffff,
-                    "flammability": vals.get("flammability", 0) or 0, "temperature": vals.get("temperature", 0.5) or 0.5})
+                    "flammability": vals.get("flammability", 0) or 0, "temperature": vals.get("temperature", 0.5) or 0.5,
+                    "heatCapacity": vals.get("heatCapacity", 0.5) or 0.5, "coolant": vals.get("coolant", True) is not False})
     out.sort(key=lambda l: LIQUIDS.index(l["field"]))
+    return out
+
+
+def collect_statuses(up):
+    """StatusEffects.java: multipliers, damage, reactions (opposite / affinity) of the ported effects."""
+    out = []
+    defs = {d.field: d for d in jc.parse_defs(os.path.join(up.src, "content", "StatusEffects.java"))}
+    for f in STATUSES:
+        d = defs[f]
+        vals, _ = eval_def(up, d)
+        body = d.body or ""
+        m = re.search(r'color\s*=\s*Color\.valueOf\("([0-9a-fA-F]+)"\)', body)
+        pal = {"royal": 0x4169e1, "lancerLaser": 0xa9d8ff, "lightishGray": 0xa2a2a2, "sap": 0x665c9f}
+        col = int(m.group(1)[:6], 16) if m else 0xffffff
+        m2 = re.search(r"color\s*=\s*(?:Color|Pal)\.(\w+)", body)
+        if not m and m2:
+            col = pal.get(m2.group(1), 0xffffff)
+        opp = set()
+        for mm in re.finditer(r"opposite\(([^)]*)\)", body):
+            opp |= {x.strip() for x in mm.group(1).split(",")}
+        aff = set(re.findall(r"affinity\((\w+)", body))
+        def n(k, dflt):
+            x = vals.get(k, dflt)
+            return x if isinstance(x, (int, float)) and not isinstance(x, bool) else dflt
+        out.append({"field": f, "name": d.name, "color": col, "damage": n("damage", 0),
+                    "speed": n("speedMultiplier", 1), "health": n("healthMultiplier", 1),
+                    "dmg": n("damageMultiplier", 1), "reload": n("reloadMultiplier", 1),
+                    "transition": n("transitionDamage", 0), "reactive": vals.get("reactive") is True,
+                    "permanent": vals.get("permanent") is True, "opp": opp, "aff": aff})
+    # opposite() is symmetric (handleOpposite on both sides), affinity() too (affinities.add both ways)
+    by = {st["field"]: st for st in out}
+    for st in out:
+        for o in list(st["opp"]):
+            if o in by:
+                by[o]["opp"].add(st["field"])
     return out
 
 
@@ -640,6 +715,7 @@ def main():
             b["square"] = canvas.getchannel("A").getextrema()[0] >= int(0.9 * 255)
     items = collect_items(up)
     liquids = collect_liquids(up)
+    statuses = collect_statuses(up)
     liquid_ids = {l["field"]: i for i, l in enumerate(liquids)}
     for b in blocks:
         b["liquid_ids"] = liquid_ids
@@ -659,7 +735,7 @@ def main():
     sprites = Sprites(up)
     if not args.skip_sprites:
         assign_sprites(up, sprites, blocks, items, units)
-    write_content(args.gen, blocks, items, units, sectors, sprites, block_ids, item_ids, unit_ids, liquids)
+    write_content(args.gen, blocks, items, units, sectors, sprites, block_ids, item_ids, unit_ids, liquids, statuses)
 
     os.makedirs(os.path.join(args.romfs, "maps"), exist_ok=True)
     report = {}
@@ -774,12 +850,23 @@ def assign_sprites(up, sp, blocks, items, units):
             b["spr"] = sp.add(n)
             b["spr_top"] = sp.add(n + "-liquid")
             continue
-        if t == "ItemTurret":
+        if t in TURRETS:
             size = b["vals"].get("size", 1)
             b["spr"] = sp.add("block-%d" % size)
             # DrawTurret: region + RegionParts; the official "-preview" sprite is that composition
             top = n + "-preview" if up.sprite(n + "-preview") else n
             b["spr_top"] = sp.add(top, outline=True, alias=n + "-turret")
+            if t == "TractorBeam":  # TractorBeamTurret: laser / laser-end regions
+                b["spr_rot"] = sp.add(n + "-laser", required=False)
+                sp.add(n + "-laser-end", required=False)
+            continue
+        if t in ("MendProjector", "OverdriveProjector", "ForceProjector"):
+            b["spr"] = sp.add(n)
+            b["spr_top"] = sp.add(n + "-top", required=False)
+            if t == "ForceProjector" and up.sprite(n + "-team"):  # teamRegion, multiplied by the team colour
+                b["spr_team"] = sp.add_derived(n + "-team-derelict", n + "-team", lambda im: tint_image(im, 0x4d4e58))
+                sp.add_derived(n + "-team-sharded", n + "-team", lambda im: tint_image(im, 0xffd37f))
+                sp.add_derived(n + "-team-crux", n + "-team", lambda im: tint_image(im, 0xf25555))
             continue
         if t == "Wall" and up.variants(n):
             b["variants"] = up.variants(n)
@@ -841,6 +928,8 @@ def assign_sprites(up, sp, blocks, items, units):
                   "minelaser", "minelaser-end", "drill-item-2", "power-node-laser", "laser-end",
                   "white", "shape-3"):
         sp.add(extra, required=False)
+    for k in range(0, 40, 5):  # FireComp.regions: 40 frames, every fifth kept for the atlas
+        sp.add("fire%d" % k)
     sp.add("logo")
 
 
@@ -902,7 +991,7 @@ def icon_layers(up, b):
     size = int(b["vals"].get("size", 1) or 1)
     if t == "Drill":                        # Drill.icons(): region, rotator, top
         return [(n, False, None), (n + "-rotator", False, None), (n + "-top", False, None)]
-    if t == "ItemTurret":                   # DrawTurret.icons(): base, preview, (top)
+    if t in TURRETS:                        # DrawTurret.icons(): base, preview, (top)
         top = n + "-preview" if up.sprite(n + "-preview") else n
         layers = [("block-%d" % size, False, None), (top, True, None)]
         if up.sprite(n + "-top"):
@@ -918,6 +1007,8 @@ def icon_layers(up, b):
         return [(n + "-0-0", False, None)]
     if t == "Wall":                         # Wall.icons(): name or name + "1"
         return [(n if up.sprite(n) else n + "1", False, None)]
+    if t == "ForceProjector":               # region + team region (sharded)
+        return [(n, False, None), (n + "-team", False, SHARDED)]
     if t == "Core":                         # Generators: shard team top drawn over the region
         return [(n, False, None), (n + "-team", False, SHARDED)]
     if t == "Battery":                      # DrawMulti(DrawDefault, DrawPower, DrawRegion("-top"))
@@ -943,7 +1034,7 @@ def icon_layers(up, b):
 
 
 # --------------------------------------------------------------------------
-def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, unit_ids, liquids=()):
+def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, unit_ids, liquids=(), statuses=()):
     h = ["// generated by tools/build_assets.py from upstream/Mindustry - do not edit",
          "#pragma once", "#include \"content.hpp\"", "namespace mdt {"]
     h.append("enum ItemId : short { %s, ITEM_COUNT };" % ", ".join("I_" + ident(i["name"]) for i in items))
@@ -951,6 +1042,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
     h.append("enum UnitId : short { %s, UNIT_COUNT };" % ", ".join("U_" + ident(u["name"]) for u in units))
     h.append("enum SectorId : short { %s, SECTOR_COUNT };" % ", ".join("S_" + ident(s["name"]) for s in sectors))
     h.append("enum LiquidId : short { %s, LIQUID_COUNT };" % ", ".join("L_" + ident(l["name"]) for l in liquids))
+    h.append("enum StatusId : short { %s, STATUS_COUNT };" % ", ".join("ST_" + ident(st["field"]) for st in statuses))
     legacy = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "legacy_blocks_v1.txt")).read().split()
     h.append("// block names of save format 1 (Mindustry 3DS 0.2), in their saved id order")
     h.append("constexpr int LEGACY_V1_BLOCK_COUNT = %d;" % len(legacy))
@@ -968,16 +1060,37 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             cfloat(it.get("healthScaling", 0)), 1 if it.get("buildable", True) else 0, it.get("spr", -1)))
     c.append("};")
 
+    st_ids = {st["field"]: i for i, st in enumerate(statuses)}
+    KINDS = {"BasicBulletType": 0, "FlakBulletType": 1, "ArtilleryBulletType": 2, "LaserBulletType": 3,
+             "LightningBulletType": 4, "BulletType": 5}
+
     def bullet(bl):
         if not bl:
             return "{}"
-        return "{%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d}" % (
+        def bn(k, d):
+            x = bl.get(k, d)
+            return x if isinstance(x, (int, float)) and not isinstance(x, bool) else d
+        def bf(k, d):
+            x = bl.get(k, d)
+            return 1 if x is True else 0 if x is False else (1 if d else 0)
+        lt = bl.get("__lightning") or {}
+        sname = status_name(bl.get("status"))
+        return ("{%s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %d, %d, "
+                "%d, %s, %d, %d, %d, %d, %d, %s, %s, %s, %s, %d, %d, %s, %d, %d, %d, %s, %s, %d, %s, %s}") % (
             cfloat(bl.get("speed")), cfloat(bl.get("damage")), cfloat(bl.get("lifetime")),
             cfloat(bl.get("ammoMultiplier", 2)), cfloat(bl.get("reloadMultiplier", 1)),
             cfloat(bl.get("splashDamage", 0)), cfloat(bl.get("splashDamageRadius", 0)),
             cfloat(bl.get("buildingDamageMultiplier", 1)), cfloat(bl.get("homingPower", 0)),
             1 if bl.get("collidesAir", True) else 0, 1 if bl.get("collidesGround", True) else 0,
-            {"BasicBulletType": 0, "FlakBulletType": 1, "ArtilleryBulletType": 2}.get(bl.get("__class"), 0))
+            KINDS.get(bl.get("__class"), 0),
+            st_ids.get(sname, -1), cfloat(bn("statusDuration", 480)), bf("pierce", False), int(bn("pierceCap", -1)),
+            bf("pierceBuilding", False), bf("makeFire", False), int(bn("incendAmount", 0)), cfloat(bn("incendChance", 1)),
+            cfloat(bn("incendSpread", 8)), cfloat(bn("hitSize", 4)), cfloat(bn("length", 160)),
+            int(bn("lightning", 0)), int(bn("lightningLength", 5)), cfloat(bn("lightningDamage", -1)),
+            bf("hittable", True), bf("reflectable", True), bf("absorbable", True),
+            cfloat(bn("width", 5)), cfloat(bn("height", 7)),
+            st_ids.get(status_name(lt.get("status")), -1), cfloat(lt.get("statusDuration", 10) if lt else 10),
+            cfloat(lt.get("buildingDamageMultiplier", 1) if lt else 1))
 
     c.append("const BlockDef kBlocks[BLOCK_COUNT] = {")
     for b in blocks:
@@ -1006,7 +1119,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
         cons_s = ", ".join("{%d, %d}" % (item_ids[it], a) for it, a in b["consumes"][:3])
         out = b.get("output")
         shoot = b.get("shoot", {})
-        ammo_s = ", ".join("{%d, %s}" % (item_ids[it], bullet(bl)) for it, bl in b["ammo"][:3])
+        ammo_s = ", ".join("{%d, %s}" % (item_ids[it] if it else -1, bullet(bl)) for it, bl in b["ammo"][:3])
         drop = b.get("item_drop")
         def num(k, d=0):
             x = v.get(k, d)
@@ -1019,7 +1132,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
                   "{%s}, %d, {%s}, %d, {%d, %d}, %s, %s, %s, "
                   "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %s, "
                   "%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, "
-                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s},") % (
+                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s},") % (
             b["name"], b["type"], cat_i, size, flag("solid"), flag("rotate"), buildable,
             cfloat(health), cfloat(build_cost), int(num("itemCapacity", 10)),
             req_s, len(reqs[:4]), cons_s, len(b["consumes"][:3]),
@@ -1039,7 +1152,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             b.get("spr_icon", -1), 1 if b.get("square", True) else 0,
             liquid_cols(b, num, flag), VARIANT.get(b["field"], 0),
             cfloat(num("liquidBoostIntensity", 1.6) if b.get("boost") else 0),
-            extra_cols(b, num), attr_cols(b, num),
+            extra_cols(b, num), attr_cols(b, num), defense_cols(b, num, flag, st_ids),
         ))
         b["tier"] = int(num("tier"))
     c.append("};")
@@ -1068,9 +1181,19 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             u.get("spr", -1), u.get("spr_cell", -1), u.get("spr_base", -1), u.get("spr_leg", -1),
             u.get("spr_weapon", -1), cfloat(un("engineOffset", 5))))
     c.append("};")
+    st_ids = {st["field"]: i for i, st in enumerate(statuses)}
+    c.append("const StatusDef kStatuses[STATUS_COUNT] = {")
+    for st in statuses:
+        mask = lambda names: sum(1 << st_ids[x] for x in names if x in st_ids)
+        c.append('  {"%s", 0x%06x, %s, %s, %s, %s, %s, %s, %d, %d, 0x%x, 0x%x},' % (
+            st["name"], st["color"], cfloat(st["damage"]), cfloat(st["speed"]), cfloat(st["health"]),
+            cfloat(st["dmg"]), cfloat(st["reload"]), cfloat(st["transition"]), st["reactive"], st["permanent"],
+            mask(st["opp"]), mask(st["aff"])))
+    c.append("};")
     c.append("const LiquidDef kLiquids[LIQUID_COUNT] = {")
     for l in liquids:
-        c.append('  {"%s", 0x%06x, %s, %s},' % (l["name"], l["color"], cfloat(l["flammability"]), cfloat(l["temperature"])))
+        c.append('  {"%s", 0x%06x, %s, %s, %s, %d},' % (l["name"], l["color"], cfloat(l["flammability"]), cfloat(l["temperature"]),
+                                               cfloat(l["heatCapacity"]), 1 if l["coolant"] else 0))
     c.append("};")
     legacy = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "legacy_blocks_v1.txt")).read().split()
     c.append("const char* const kLegacyV1Blocks[LEGACY_V1_BLOCK_COUNT] = {%s};" % ", ".join('"%s"' % n for n in legacy))
@@ -1102,6 +1225,37 @@ def extra_cols(b, num):
 ATTRIBUTES = ["heat", "spores", "water", "oil"]
 
 
+def defense_cols(b, num, flag, st_ids):
+    """Turret shoot pattern and coolant, wall reactions, projectors, point defense / tractor beam, floor status."""
+    t = b["type"]
+    shoot = b.get("shoot", {})
+    coolant = b.get("coolant", 0.1 if t == "ForceProjector" else 0)  # ForceProjector: consumeCoolant(coolantConsumption)
+    if t == "ForceProjector":
+        coolant = num("coolantConsumption", 0.1)
+    boost = b.get("boost_item")
+    ids = b.get("item_ids", {})
+    fs = status_name(b["vals"].get("status")) if t == "Floor" else None
+    return ("%s, %s, %d, %s, %s, "
+            "%s, %s, %s, %d, %d, %d, "
+            "%s, %s, %s, %s, %s, %s, %d, "
+            "%s, %s, %s, %s, %s, %s, %s, "
+            "%s, %s, %s, %s, %d, %s") % (
+        cfloat(shoot.get("shotDelay", 0)), cfloat(shoot.get("firstShotDelay", 0)),
+        0 if b["vals"].get("consumeAmmoOnce") is False else 1, cfloat(coolant),
+        cfloat(num("coolantMultiplier", 5)),
+        cfloat(num("chanceDeflect", -1)), cfloat(num("lightningChance", -1)), cfloat(num("lightningDamage", 20)),
+        int(num("lightningLength", 17)), flag("insulated"), flag("absorbLasers"),
+        cfloat(num("healPercent", 12)), cfloat(num("phaseBoost", 12)), cfloat(num("phaseRangeBoost", 50 if t == "MendProjector" else 20)),
+        cfloat(num("phaseUseTime", 350) if t == "ForceProjector" else num("useTime", 400)), cfloat(num("speedBoost", 1.5)), cfloat(num("speedBoostPhase", 0.75)),
+        ids.get(boost, -1) if boost else -1,
+        cfloat(num("radius", 101.7)), cfloat(num("shieldHealth", 700)), cfloat(num("cooldownNormal", 1.75)),
+        cfloat(num("cooldownLiquid", 1.5)), cfloat(num("cooldownBrokenBase", 0.35)), cfloat(num("phaseRadiusBoost", 80)),
+        cfloat(num("phaseShieldBoost", 400)),
+        cfloat(num("bulletDamage", 10)), cfloat(num("force", 0.3)), cfloat(num("scaledForce", 0)),
+        cfloat(num("damage", 0) if t == "TractorBeam" else 0),
+        st_ids.get(fs, -1), cfloat(num("statusDuration", 60) if t == "Floor" else 0))
+
+
 def attr_cols(b, num):
     """Floor attributes, AttributeCrafter attribute / baseEfficiency / boostScale / maxBoost."""
     attrs = b.get("attrs", {})
@@ -1119,7 +1273,8 @@ def liquid_cols(b, num, flag):
     """Liquid fields of BlockDef: capacity, pumpAmount, consumeLiquid, floor liquidDrop..."""
     ids = b.get("liquid_ids", {})
     t = b["type"]
-    has = t in ("Pump", "Conduit", "LiquidRouter", "LiquidBridge", "LiquidJunction") or "liquid_use" in b or bool(b.get("boost")) or "output_liquid" in b
+    has = t in ("Pump", "Conduit", "LiquidRouter", "LiquidBridge", "LiquidJunction") or "liquid_use" in b or bool(b.get("boost")) or "output_liquid" in b \
+        or "coolant" in b or t == "ForceProjector"
     use = b.get("liquid_use") or b.get("boost")  # ConsumeLiquid, or the optional .boost() one
     drop = b.get("liquid_drop")
     # Block.liquidCapacity defaults to 10; LiquidRouter(20) / tank values come from the class/def

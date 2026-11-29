@@ -85,6 +85,13 @@ struct Building {
     int32_t targetUnit = -1, targetBuild = -1;
     float targetTimer = 0;
     int shotCounter = 0;
+    int queued = 0; float shotTimer = 0, aimX = 0, aimY = 0;   // ShootPattern: bullets still to fire (shotDelay / firstShotDelay)
+    float strength = 0, coolMul = 1;       // TractorBeamTurret
+    // Overdrive (Building.applyBoost) and projectors (MendProjector / OverdriveProjector / ForceProjector)
+    float timeScale = 1, timeScaleDuration = 0;
+    float charge = 0, phaseHeat = 0, buildup = 0, radscl = 0, shieldHit = 0, useTimer = 0;
+    bool broken = false;
+    float flash = 0;                       // Wall.flashHit / hit
     // Construction (ConstructBlock)
     bool constructing = false;
     float buildProgress = 1;
@@ -111,6 +118,10 @@ struct Unit {
     float walkTime = 0;
     bool isPlayer = false;
     float hitTime = 0;
+    // StatusComp: active effects and the multipliers they give this tick
+    struct StatusEntry { int8_t id; float time; } statuses[4];
+    uint8_t nstatus = 0;
+    float speedMul = 1, healthMul = 1, damageMul = 1, reloadMul = 1;
     const UnitDef& def() const { return kUnits[type]; }
 };
 
@@ -121,7 +132,16 @@ struct Bullet {
     float targetX = 0, targetY = 0;  // artillery aim point
     BulletDef def{};
     int32_t owner = -1;  // unit index (-1 building)
+    float damage = 0;    // Bullet.damage (point defense and pierce reduce it)
+    float rotation = 0;
+    int32_t hitUnits[6]; uint8_t nhit = 0;  // Bullet.collided (pierce)
+    int32_t lastBuild = -1;                 // building pierced last (pierceBuilding)
 };
+
+// Fires.create / FireComp
+struct Fire { int32_t tile; float time, lifetime, damageTimer, spreadTimer, warmup, anim; };
+// Fx.lightning polyline
+struct Bolt { float x[14], y[14]; uint8_t n; float time, life; uint32_t color; };
 
 struct BuildPlan {
     int tx, ty; int16_t block; uint8_t rotation; bool breaking;
@@ -139,14 +159,15 @@ enum class Status : uint8_t { Active, NoOutput, NoInput, Constructing };
 enum class Reason : uint8_t {
     None, NoFuel, NoPower, LowPower, MissingItem, OutputFull, NoOre, NoAmmo,
     Charging, Discharging, BatteryFull, BatteryEmpty, Unpowered,
-    MissingLiquid, LiquidFull, NoLiquidFloor, Overheat
+    MissingLiquid, LiquidFull, NoLiquidFloor, Overheat,
+    ShieldBroken
 };
 struct StatusInfo { Status status; Reason reason; int16_t item; float value; };
 
 // per power graph totals of the last update, per tick (PowerGraph.update)
 struct GraphStats { float produced = 0, needed = 0, stored = 0, capacity = 0, batteryDelta = 0, satisfaction = 0; int members = 0; };
 
-struct Effect { float x, y, time, life, size; uint32_t color; uint8_t kind; };
+struct Effect { float x, y, time, life, size; uint32_t color; uint8_t kind; float angle = 0, len = 0; };
 
 enum class GameState : uint8_t { Playing, Won, Lost };
 
@@ -158,6 +179,8 @@ public:
     std::vector<int32_t> freeBuilds;
     std::vector<Unit> units;
     std::vector<Bullet> bullets;
+    std::vector<Bullet> pendingBullets;  // created while updateBullets iterates (lightning nodes)
+    bool updatingBullets = false;
     std::vector<Effect> effects;
     std::vector<BuildPlan> plans;
     std::vector<std::pair<int, int>> spawns;
@@ -246,6 +269,25 @@ public:
     void runWave();
     int enemies() const;
     void addEffect(float x, float y, uint32_t color, float size, float life, uint8_t kind);
+
+    // lot 3: statuses, fires, lightning, lasers, defense blocks (defense.cpp)
+    std::vector<Fire> fires;
+    std::vector<Bolt> bolts;
+    void applyStatus(Unit& u, int id, float duration);
+    void updateStatuses(Unit& u, float delta);
+    bool hasStatus(const Unit& u, int id) const;
+    void createFire(int tx, int ty);
+    int fireAt(int tx, int ty) const;
+    void updateFires(float delta);
+    float flammability(int tx, int ty);
+    void lightning(uint8_t team, uint32_t color, float damage, float x, float y, float rotation, int length,
+                   const BulletDef* node, bool collidesAir);
+    void laser(Bullet& b);
+    void hitStatus(Unit& u, const BulletDef& d) { if (d.status >= 0) applyStatus(u, d.status, d.statusDuration); }
+    bool wallCollision(Building& w, Bullet& b);  // false: the bullet was deflected
+    void updateDefense(Building& b, int32_t idx, float delta);
+    float shieldRadius(const Building& b) const;
+    void bulletHit(Bullet& b, float x, float y);  // BulletType.hit: splash, status area, fire, lightning
 
     // player / building
     void updatePlayer(float delta, float moveX, float moveY);

@@ -106,6 +106,7 @@ static const UiString kUi[] = {
     {"st.lowpower", "Insufficient power", "Courant insuffisant"},
     {"st.missing", "Missing", "Manque"},
     {"st.noplan", "Select a unit (A)", "Choisir une unité (A)"},
+    {"st.nopayload", "Waiting for a unit from a factory", "En attente d'une unité d'usine"},
     {"st.deploy", "Waiting for exit / unit cap", "Sortie ou limite d'unités"},
     {"cfg.factory", "Tap plan • A on tile: rally • B: done", "Toucher le plan • A sur case : ralliement • B : fin"},
     {"cfg.group", "Also command squad", "Commander le groupe"},
@@ -461,7 +462,7 @@ void App::configureTap(Building* target) {
     if (conf->def().type == BType::UnitFactory) {
         if (target == conf) {
             conf->rallyTile = -1;
-        } else if (game.tile(cursorTX, cursorTY) && (kUnits[conf->def().factoryUnit].flying ||
+        } else if (game.tile(cursorTX, cursorTY) && (kUnits[factoryPlan(*conf).unit].flying ||
                    (!game.solid(cursorTX, cursorTY) && !game.isDeep(cursorTX, cursorTY)))) {
             conf->rallyTile = cursorTY * game.width + cursorTX;
             toast = lang.ui("cfg.rally"); toastTime = 90;
@@ -471,7 +472,7 @@ void App::configureTap(Building* target) {
         }
         if (commandDeployed) {
             for (Unit& u : game.units) {
-                if (u.alive && !u.isPlayer && u.team == conf->team && u.type == conf->def().factoryUnit)
+                if (u.alive && !u.isPlayer && u.team == conf->team && u.type == factoryPlan(*conf).unit)
                     u.rallyTile = conf->rallyTile;
             }
         }
@@ -540,7 +541,10 @@ void App::touchUi(int x, int y) {
         y >= kGridY && y < kGridY + 2 * kCellH) {
         Building& b = game.builds[configuring];
         if (x >= 3 && x < 157 && y < kGridY + kCellH - 3) {
-            b.factorySelected = !b.factorySelected;
+            // UnitFactory.configure(plan): cycle none -> plan 0 -> plan 1 ... -> none
+            if (!b.factorySelected) { b.factorySelected = true; b.plan = 0; }
+            else if (b.plan + 1 < b.def().nplans) b.plan++;
+            else { b.factorySelected = false; b.plan = 0; }
             b.progress = 0;
         } else if (x >= 161 && x < 317 && y < kGridY + kCellH - 3) {
             commandDeployed = !commandDeployed;
@@ -624,12 +628,37 @@ int App::envMargin() const {
 // Draws a block the way its upstream draw() layers it. `b` is null for ghosts (plans, cursor).
 void App::drawBlock(int block, float sx, float sy, int rot, const Building* b, uint32_t tint, float blend, int tx, int ty) {
     const BlockDef& d = kBlocks[block];
+    if (d.type == BType::Reconstructor) {
+        gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
+        // input regions toward every payload block facing in (fallback: behind the output)
+        bool fallback = true;
+        if (b) {
+            static const int dx4[4] = {1, 0, -1, 0}, dy4[4] = {0, 1, 0, -1};
+            for (int i = 0; i < 4; i++) {
+                if (i == rot) continue;
+                Building* n = game.buildAt(b->tx + dx4[i] * 2, b->ty + dy4[i] * 2);
+                if (!n || n == b || (n->def().type != BType::UnitFactory && n->def().type != BType::Reconstructor)) continue;
+                int step = n->def().size / 2 + 1;
+                if (game.buildAt(n->tx + dx4[n->rotation] * step, n->ty + dy4[n->rotation] * step) != b) continue;
+                gfx::sprite(d.sprExtra, sx, sy, i * 90.f - 180.f, 1, 1, tint, blend);
+                fallback = false;
+            }
+        }
+        if (fallback) gfx::sprite(d.sprExtra, sx, sy, rot * 90.f, 1, 1, tint, blend);
+        gfx::sprite(d.sprRot, sx, sy, rot * 90.f, 1, 1, tint, blend);
+        if (b && b->payloadUnit >= 0) {
+            float alpha = b->payloadReady ? 1.f : 0.35f + 0.65f * b->progress / std::fmax(1.f, d.constructTime);
+            gfx::sprite(kUnits[b->payloadUnit].spr, sx, sy, rot * 90.f - 90.f, 1, 1, withAlpha(tint, alpha), blend);
+        }
+        gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, tint, blend);
+        return;
+    }
     if (d.type == BType::UnitFactory) {
         gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
         gfx::sprite(d.sprRot, sx, sy, rot * 90.f, 1, 1, tint, blend);
         if (b && (b->payloadReady || b->progress > 0.f)) {
             float alpha = b->payloadReady ? 1.f : b->progress / d.craftTime;
-            gfx::sprite(kUnits[d.factoryUnit].spr, sx, sy, rot * 90.f - 90.f, 1, 1, withAlpha(tint, alpha), blend);
+            gfx::sprite(kUnits[factoryPlan(*b).unit].spr, sx, sy, rot * 90.f - 90.f, 1, 1, withAlpha(tint, alpha), blend);
         }
         gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, tint, blend);
         return;
@@ -839,7 +868,7 @@ void App::drawInspect(const Building& b) {
                  : st.status == Status::Constructing ? kAccent : kRed;
     const char* key = nullptr;
     switch (st.reason) {
-        case Reason::NoPlan: key = "st.noplan"; break;
+        case Reason::NoPlan: key = d.type == BType::Reconstructor ? "st.nopayload" : "st.noplan"; break;
         case Reason::AwaitDeployment: key = "st.deploy"; break;
         case Reason::NoFuel: key = "st.nofuel"; break;
         case Reason::NoPower: key = "st.nopower"; break;
@@ -871,14 +900,26 @@ void App::drawInspect(const Building& b) {
     // detail line: contents, recipe or network balance
     std::string detail;
     const GraphStats* gs = (b.graph >= 0 && b.graph < (int)game.graphStats.size()) ? &game.graphStats[b.graph] : nullptr;
-    if (d.type == BType::UnitFactory) {
+    if (d.type == BType::Reconstructor) {
+        if (b.payloadUnit >= 0) {
+            const char* name = kUnits[b.payloadUnit].name;
+            detail = lang.get(std::string("unit.") + name + ".name", name) + "  " +
+                     std::to_string(b.payloadReady ? 100 : (int)(100 * b.progress / std::fmax(1.f, d.constructTime))) + "%";
+        }
+        for (int i = 0; i < d.nupgrades; i++) {
+            const char* a = kUnits[d.upgrades[i][0]].name; const char* c = kUnits[d.upgrades[i][1]].name;
+            if (i < 2 || b.payloadUnit < 0)
+                detail += std::string(detail.empty() ? "" : "   ") + lang.get(std::string("unit.") + a + ".name", a) + ">" + lang.get(std::string("unit.") + c + ".name", c);
+        }
+    } else if (d.type == BType::UnitFactory) {
         if (configuring == b.id) detail = lang.ui("cfg.factory");
         else {
-            const char* name = kUnits[d.factoryUnit].name;
+            const BlockDef::UnitPlan& p = factoryPlan(b);
+            const char* name = kUnits[p.unit].name;
             detail = lang.get(std::string("unit.") + name + ".name", name) + "  " +
-                     std::to_string(b.payloadReady ? 100 : (int)(100 * b.progress / d.craftTime)) + "%";
-            for (int i = 0; i < d.nconsumes; i++)
-                detail += "   " + std::to_string(d.consumes[i].amount) + " " + lang.itemName(d.consumes[i].item);
+                     std::to_string(b.payloadReady ? 100 : (int)(100 * b.progress / p.time)) + "%";
+            for (int i = 0; i < p.nreq; i++)
+                detail += "   " + std::to_string(p.req[i].amount) + " " + lang.itemName(p.req[i].item);
         }
     } else if (configuring == b.id) {
         detail = lang.ui(d.type == BType::PowerNode ? "cfg.node" : (d.type == BType::Bridge || d.type == BType::LiquidBridge) ? "cfg.bridge" : "cfg.sorter");
@@ -1492,7 +1533,7 @@ void App::drawBottom() {
                        g.builds[configuring].def().type == BType::UnitFactory;
     if (factoryGrid) {
         const Building& b = g.builds[configuring];
-        const UnitDef& unit = kUnits[b.def().factoryUnit];
+        const UnitDef& unit = kUnits[factoryPlan(b).unit];
         gfx::rect(3, kGridY, 154, kCellH - 3, kPanelLight);
         if (b.factorySelected) gfx::rectLine(3, kGridY, 154, kCellH - 3, 2, kAccent);
         gfx::rect(161, kGridY, 156, kCellH - 3, kPanelLight);

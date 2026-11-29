@@ -772,20 +772,56 @@ static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
 
 static bool factorySupplied(const Building& b) {
     if (!b.factorySelected || b.payloadReady) return false;
-    for (int i = 0; i < b.def().nconsumes; i++) {
-        const Stack& cost = b.def().consumes[i];
-        if (!b.items.has(cost.item, cost.amount)) return false;
+    const BlockDef::UnitPlan& p = factoryPlan(b);
+    for (int i = 0; i < p.nreq; i++)
+        if (!b.items.has(p.req[i].item, p.req[i].amount)) return false;
+    return true;
+}
+
+static int unitCap(Game& g, uint8_t team) {
+    int capacity = 0;
+    for (const Building& core : g.builds)
+        if (core.alive && !core.constructing && core.team == team) capacity += core.def().unitCapModifier;
+    return capacity;
+}
+
+// Reconstructor.upgrade(type), -1 when the block does not upgrade it
+static int16_t upgradeOf(const BlockDef& d, int type) {
+    for (int i = 0; i < d.nupgrades; i++) if (d.upgrades[i][0] == type) return d.upgrades[i][1];
+    return -1;
+}
+
+// UnitFactory / Reconstructor dumpPayload: hand the unit to a reconstructor in front
+// (Reconstructor.acceptPayload: empty, not from its own front, upgradable), else spawn it.
+bool Game::deployUnit(Building& b, int16_t type) {
+    const BlockDef& d = b.def();
+    int step = d.size / 2 + 1;
+    int x = b.tx + d4x[b.rotation] * step, y = b.ty + d4y[b.rotation] * step;
+    Building* r = buildAt(x, y);
+    if (r && r->team == b.team && !r->constructing && r->def().type == BType::Reconstructor) {
+        if (r->payloadUnit >= 0 || relativeTo(*r, b) == r->rotation || upgradeOf(r->def(), type) < 0) return false;
+        r->payloadUnit = type; r->payloadReady = false; r->progress = 0;
+        return true;
     }
+    if (solid(x, y) || (!kUnits[type].flying && isDeep(x, y))) return false;
+    int deployed = 0;
+    for (const Unit& u : units)
+        if (u.alive && u.team == b.team && u.type == type) deployed++;
+    if (deployed >= unitCap(*this, b.team)) return false;
+    int id = spawnUnit(type, b.team, x * tilesize, y * tilesize);
+    if (id < 0) return false;
+    units[id].rotation = 90.f * b.rotation;
+    units[id].rallyTile = b.rallyTile;
     return true;
 }
 
 void Game::updateFactory(Building& b, float delta) {
-    const BlockDef& d = b.def();
+    const BlockDef::UnitPlan& p = factoryPlan(b);
     if (!b.payloadReady) {
         if (!factorySupplied(b) || b.powerStatus <= 0.f) return;
         b.progress += delta * b.powerStatus;
-        if (b.progress < d.craftTime) return;
-        for (int i = 0; i < d.nconsumes; i++) b.items.remove(d.consumes[i].item, d.consumes[i].amount);
+        if (b.progress < p.time) return;
+        for (int i = 0; i < p.nreq; i++) b.items.remove(p.req[i].item, p.req[i].amount);
         b.progress = 0;
         b.payloadReady = true;
         b.dumpTimer = 0;
@@ -795,22 +831,30 @@ void Game::updateFactory(Building& b, float delta) {
     b.dumpTimer -= delta;
     if (b.dumpTimer > 0) return;
     b.dumpTimer = 30;
-    int step = d.size / 2 + 1;
-    int x = b.tx + d4x[b.rotation] * step, y = b.ty + d4y[b.rotation] * step;
-    if (solid(x, y) || (!kUnits[d.factoryUnit].flying && isDeep(x, y))) return;
-    int capacity = 0, deployed = 0;
-    for (const Building& core : builds) {
-        if (core.alive && !core.constructing && core.team == b.team) capacity += core.def().unitCapModifier;
+    if (deployUnit(b, p.unit)) b.payloadReady = false;
+}
+
+// Reconstructor.updateTile: upgrade the payload in constructTime (efficiency scaled), consuming the items
+void Game::updateReconstructor(Building& b, float delta) {
+    const BlockDef& d = b.def();
+    if (b.payloadUnit < 0) return;
+    if (!b.payloadReady) {
+        bool items = true;
+        for (int i = 0; i < d.nconsumes; i++) if (!b.items.has(d.consumes[i].item, d.consumes[i].amount)) items = false;
+        if (upgradeOf(d, b.payloadUnit) < 0) { b.payloadReady = true; return; }
+        if (!items || b.powerStatus <= 0.f) return;
+        b.progress += delta * b.powerStatus;
+        if (b.progress < d.constructTime) return;
+        for (int i = 0; i < d.nconsumes; i++) b.items.remove(d.consumes[i].item, d.consumes[i].amount);
+        b.payloadUnit = upgradeOf(d, b.payloadUnit);
+        b.progress = 0;
+        b.payloadReady = true;
+        b.dumpTimer = 0;
     }
-    for (const Unit& u : units) {
-        if (u.alive && u.team == b.team && u.type == d.factoryUnit) deployed++;
-    }
-    if (deployed >= capacity) return;
-    int id = spawnUnit(d.factoryUnit, b.team, x * tilesize, y * tilesize);
-    if (id < 0) return;
-    units[id].rotation = 90.f * b.rotation;
-    units[id].rallyTile = b.rallyTile;
-    b.payloadReady = false;
+    b.dumpTimer -= delta;
+    if (b.dumpTimer > 0) return;
+    b.dumpTimer = 30;
+    if (deployUnit(b, b.payloadUnit)) { b.payloadUnit = -1; b.payloadReady = false; }
 }
 
 void Game::updateBuilding(int32_t idx, float delta) {
@@ -829,6 +873,7 @@ void Game::updateBuilding(int32_t idx, float delta) {
         case BType::Router: updateRouter(*this, b, delta); break;
         case BType::Bridge: updateBridge(*this, b, delta); break;
         case BType::UnitFactory: updateFactory(b, delta); break;
+        case BType::Reconstructor: updateReconstructor(b, delta); break;
         case BType::Drill: updateDrill(*this, b, delta); break;
         case BType::Crafter: updateCrafter(*this, b, delta); break;
         case BType::Separator: updateSeparator(*this, b, delta); break;
@@ -957,6 +1002,7 @@ void Game::updatePower(float delta) {
         if (d.powerUse > 0) {
             bool should = true;
             if (d.type == BType::UnitFactory) should = factorySupplied(b);
+            if (d.type == BType::Reconstructor) should = b.payloadUnit >= 0 && !b.payloadReady;
             if (d.type == BType::Pump) should = b.liquidAmount < d.liquidCapacity - 0.01f;  // Pump.shouldConsume
             if (d.type == BType::Drill) should = b.dominantItems > 0 && b.items.total < d.itemCapacity;
             if (d.type == BType::Separator) should = b.liquid == d.consumeLiquid && b.liquidAmount > 0.0001f;
@@ -1132,10 +1178,18 @@ StatusInfo Game::status(const Building& b) const {
                 return {Status::NoInput, Reason::MissingLiquid, d.consumeLiquid, 0};
             if (d.powerUse > 0 && b.powerStatus <= 0.001f) return {Status::NoInput, (!gs || gs->members <= 1) ? Reason::Unpowered : Reason::NoPower, -1, 0};
             return s;
-        case BType::UnitFactory:
+        case BType::UnitFactory: case BType::Reconstructor: {
             if (b.payloadReady) return {Status::NoOutput, Reason::AwaitDeployment, -1, 0};
-            if (!b.factorySelected) return {Status::NoInput, Reason::NoPlan, -1, 0};
-            [[fallthrough]];
+            if (d.type == BType::UnitFactory && !b.factorySelected) return {Status::NoInput, Reason::NoPlan, -1, 0};
+            if (d.type == BType::Reconstructor && b.payloadUnit < 0) return {Status::NoInput, Reason::NoPlan, -1, 0};
+            const Stack* req = d.type == BType::UnitFactory ? factoryPlan(b).req : d.consumes;
+            int nreq = d.type == BType::UnitFactory ? factoryPlan(b).nreq : d.nconsumes;
+            for (int i = 0; i < nreq; i++)
+                if (!b.items.has(req[i].item, req[i].amount)) return {Status::NoInput, Reason::MissingItem, req[i].item, (float)req[i].amount};
+            if (b.powerStatus <= 0.001f) return {Status::NoInput, (!gs || gs->members <= 1) ? Reason::Unpowered : Reason::NoPower, -1, 0};
+            float t = d.type == BType::UnitFactory ? factoryPlan(b).time : d.constructTime;
+            return {Status::Active, Reason::None, -1, t > 0 ? b.progress / t : 0};
+        }
         case BType::Crafter: {
             if (d.output.item >= 0 && b.items.amount[d.output.item] + d.output.amount > d.itemCapacity)
                 return {Status::NoOutput, Reason::OutputFull, d.output.item, 0};

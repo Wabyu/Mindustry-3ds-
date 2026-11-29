@@ -18,7 +18,7 @@ enum class BType : uint8_t {
     Diode, Separator, Reactor,
     StackConveyor,
     PowerTurret, TractorBeam, PointDefense,          // lot 3 turrets
-    MendProjector, OverdriveProjector, ForceProjector, UnitFactory
+    MendProjector, OverdriveProjector, ForceProjector, UnitFactory, Reconstructor
 };
 
 // mindustry.type.Category order
@@ -102,6 +102,9 @@ struct BlockDef {
     float bulletDamage, force, scaledForce, beamDamage;
     int8_t floorStatus; float floorStatusDuration;  // Floor.status
     int16_t factoryUnit, unitCapModifier;
+    struct UnitPlan { int16_t unit; float time; Stack req[3]; int nreq; } plans[3]; int nplans;  // UnitFactory.plans
+    int16_t upgrades[4][2]; int nupgrades;                                                      // Reconstructor.upgrades
+    float constructTime;
     // variant: 1 armored (accept from belts/behind only), 2 no leak, 4 plain ItemBridge
 };
 
@@ -147,6 +150,8 @@ struct UnitDef {
     WeaponDef weapon;
     int16_t spr, sprCell, sprBase, sprLeg, sprWeapon;
     float engineOffset;
+    uint8_t ai, targetFlag;  // targetFlag: 1 generator, 2 factory (UnitType.targetFlags[0]); ai: 0 default (ground / flying), 1 MinerAI, 2 BuilderAI rebuild, 3 circling bomber
+    float repairAmount, repairReload, repairRange;  // RepairFieldAbility
 };
 
 struct SectorDef {

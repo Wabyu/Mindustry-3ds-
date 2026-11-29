@@ -258,6 +258,12 @@ void Game::removeBuilding(int32_t idx, bool destroyed) {
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) { Tile* t = tile(x, y); if (t && t->build == idx) t->build = -1; }
     if (destroyed) addEffect(b.tx * tilesize, b.ty * tilesize, 0xffaa5f, b.def().size * 6.f, 30, 1);
+    // Teams.registerBroken: remember destroyed player blocks for BuilderAI (cap: Old 3DS memory)
+    if (destroyed && b.team == TeamSharded && !b.constructing && b.def().buildable && b.def().type != BType::Core) {
+        for (auto it = broken.begin(); it != broken.end(); ++it) if (it->tx == b.tx && it->ty == b.ty) { broken.erase(it); break; }
+        if (broken.size() >= 64) broken.erase(broken.begin());
+        broken.push_back({b.tx, b.ty, b.block, b.rotation});
+    }
     // drop power links that point here
     for (auto& o : builds) {
         if (!o.alive || o.links.empty()) continue;
@@ -645,8 +651,8 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
         }
         case BType::UnitFactory:
             if (!b.factorySelected || source.team != b.team) return false;
-            for (int i = 0; i < d.nconsumes; i++) {
-                const Stack& cost = d.consumes[i];
+            for (int i = 0; i < factoryPlan(b).nreq; i++) {
+                const Stack& cost = factoryPlan(b).req[i];
                 if (cost.item == item) return b.items.amount[item] < 2 * cost.amount;
             }
             return false;
@@ -660,6 +666,10 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
             int a = itemTurretAmmo(d, item);
             return a >= 0 && b.totalAmmo + d.ammo[a].bullet.ammoMultiplier <= d.maxAmmo;
         }
+        case BType::Reconstructor:  // consumeItems: up to twice the cost of one upgrade
+            for (int i = 0; i < d.nconsumes; i++)
+                if (d.consumes[i].item == item) return source.team == b.team && b.items.amount[item] < 2 * d.consumes[i].amount;
+            return false;
         case BType::MendProjector: case BType::OverdriveProjector: case BType::ForceProjector:
             // consumeItem(...).boost(): the optional phase fabric / silicon booster
             return item == d.boostItem && b.items.amount[item] < d.itemCapacity;

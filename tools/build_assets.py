@@ -73,11 +73,11 @@ BUILDABLE = {
     "copperWall": "Wall", "copperWallLarge": "Wall",
     "titaniumWall": "Wall", "titaniumWallLarge": "Wall",
     "scrapWall": "Wall", "scrapWallLarge": "Wall", "scrapWallHuge": "Wall",
-    "groundFactory": "UnitFactory", "airFactory": "UnitFactory",
+    "groundFactory": "UnitFactory", "airFactory": "UnitFactory", "additiveReconstructor": "Reconstructor",
     "coreShard": "Core", "coreFoundation": "Core",
     "container": "Storage", "vault": "Storage",
 }
-UNITS = ["dagger", "flare", "alpha", "beta"]
+UNITS = ["dagger", "flare", "alpha", "beta", "mono", "poly", "mace", "horizon"]
 # BlockDef.variant bits: subclass behaviour that shares an engine type
 VARIANT = {
     "armoredConveyor": 1,   # ArmoredConveyor.acceptItem: conveyors or from behind only
@@ -332,6 +332,12 @@ def parse_bullet(up, expr):
     for k, v in jc.assignments(jc.split_top(body, ";"), dict(vals)):
         vals[k] = v
     vals["__class"] = cls
+    if cls == "BombBulletType":  # BombBulletType(damage, radius): super(0.7f, 0), splash only
+        vals["splashDamage"] = vals.get("speed", 1)
+        vals["splashDamageRadius"] = vals.get("damage", 1)
+        vals["speed"], vals["damage"] = 0.7, 0.0
+        for k, v in jc.assignments(jc.split_top(body, ";"), dict(vals)):
+            vals[k] = v
     if cls == "LightningBulletType" and status_name(vals.get("status")) in (None, "none"):
         vals["status"] = "StatusEffects.shocked"  # LightningBulletType(): status = shocked
     if cls == "LaserBulletType" and args and args[0]:  # LaserBulletType(damage): speed 0
@@ -436,12 +442,21 @@ def collect_blocks(up, used_env_names):
                 b.setdefault("shoot", {})[m.group(1)] = jc.evaluate(m.group(2), {})
         if btype == "UnitFactory":
             # Import the first supported UnitPlan from the pinned Blocks.java.
-            plan = re.search(r"new UnitPlan\(UnitTypes\.(\w+),\s*([^,]+),\s*(with\([^)]*\))\)", d.body)
-            if not plan or plan[1] not in UNITS:
+            # UnitFactory.plans: every UnitPlan whose unit is ported, in upstream order
+            plans = []
+            for plan in re.finditer(r"new UnitPlan\(UnitTypes\.(\w+),\s*([^,]+),\s*(with\([^)]*\))\)", d.body):
+                if plan[1] in UNITS:
+                    plans.append((plan[1], jc.evaluate(plan[2], {}), parse_with(up, plan[3], {}, items)))
+            if not plans:
                 raise ValueError("Missing supported UnitPlan for " + d.name)
-            b["factory_unit"] = plan[1]
-            vals["craftTime"] = jc.evaluate(plan[2], {})
-            b["consumes"] = parse_with(up, plan[3], {}, items)
+            b["plans"] = plans[:3]
+            b["factory_unit"] = plans[0][0]
+            vals["craftTime"] = plans[0][1]
+            b["consumes"] = plans[0][2]
+        if btype == "Reconstructor":
+            # Reconstructor.upgrades: [from, to] pairs whose two units are ported
+            b["upgrades"] = [(a, c) for a, c in re.findall(r"UnitTypes\.(\w+),\s*UnitTypes\.(\w+)", d.body)
+                             if a in UNITS and c in UNITS][:4]
         if "limit_range" in b:
             rng = vals.get("range", 80)
             for _, bl in b["ammo"]:
@@ -587,6 +602,17 @@ def collect_units(up):
                         wv[k] = v
                 weapon = wv
         vals["weapon"] = weapon
+        body = d.body or ""
+        # controller / default command -> engine AI: 1 MinerAI, 2 rebuild (BuilderAI), 3 circling bomber
+        vals["ai"] = 1 if "MinerAI" in body else 2 if "rebuildCommand" in body else 3 if vals.get("circleTarget") is True else 0
+        tf = re.search(r"targetFlags\s*=\s*new BlockFlag\[\]\{BlockFlag\.(\w+)", body)
+        vals["target_flag"] = {"generator": 1, "factory": 2}.get(tf.group(1), 0) if tf else 0
+        m = re.search(r"RepairFieldAbility\(([^,]+),\s*([^,]+),\s*([^)]+)\)", body)
+        vals["repair"] = tuple(jc.evaluate(x, {}) for x in m.groups()) if m else (0, 0, 0)
+        cap = vals.get("itemCapacity", -1)
+        if not isinstance(cap, (int, float)) or cap < 0:  # UnitType.init: max(round(hitSize * 4.3, 10), 10)
+            hs = vals.get("hitSize", 6) if isinstance(vals.get("hitSize", 6), (int, float)) else 6
+            vals["itemCapacity"] = max((int(hs * 4.3) // 10) * 10, 10)
         out.append(vals)
     return out
 
@@ -813,6 +839,13 @@ def assign_sprites(up, sp, blocks, items, units):
                     b["spr_extra"] = k
                 sp.add_derived(src + "-bothalf", src, lambda im: im.crop((im.width // 2, 0, im.width, im.height)))
             continue
+        if t == "Reconstructor":  # Reconstructor: region, in (input sides), out (rotation), payload, top
+            size = b["vals"]["size"]
+            b["spr"] = sp.add(n)
+            b["spr_extra"] = sp.add("factory-in-%d" % size)
+            b["spr_rot"] = sp.add("factory-out-%d" % size)
+            b["spr_top"] = sp.add(n + "-top")
+            continue
         if t == "UnitFactory":
             b["spr"] = sp.add(n)
             b["spr_rot"] = sp.add("factory-out-%d" % b["vals"]["size"])
@@ -1003,6 +1036,8 @@ def icon_layers(up, b):
     """Block.icons() of the upstream classes, as (sprite, outline, tint) layers."""
     n, t = b["name"], b["type"]
     size = int(b["vals"].get("size", 1) or 1)
+    if t == "Reconstructor":
+        return [(n, False, None), ("factory-in-%d" % size, False, None), ("factory-out-%d" % size, False, None), (n + "-top", False, None)]
     if t == "UnitFactory":
         return [(n, False, None), ("factory-out-%d" % size, False, None), ("factory-top-%d" % size, False, None)]
     if t == "Drill":                        # Drill.icons(): region, rotator, top
@@ -1078,7 +1113,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
 
     st_ids = {st["field"]: i for i, st in enumerate(statuses)}
     KINDS = {"BasicBulletType": 0, "FlakBulletType": 1, "ArtilleryBulletType": 2, "LaserBulletType": 3,
-             "LightningBulletType": 4, "BulletType": 5}
+             "LightningBulletType": 4, "BulletType": 5, "MissileBulletType": 0, "BombBulletType": 7}
 
     def bullet(bl):
         if not bl:
@@ -1148,7 +1183,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
                   "{%s}, %d, {%s}, %d, {%d, %d}, %s, %s, %s, "
                   "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %s, "
                   "%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, "
-                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s, %d, %d},") % (
+                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s, %d, %d, %s, %s},") % (
             b["name"], b["type"], cat_i, size, flag("solid"), flag("rotate"), buildable,
             cfloat(health), cfloat(build_cost), int(num("itemCapacity", 10)),
             req_s, len(reqs[:4]), cons_s, len(b["consumes"][:3]),
@@ -1170,6 +1205,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             cfloat(num("liquidBoostIntensity", 1.6) if b.get("boost") else 0),
             extra_cols(b, num), attr_cols(b, num), defense_cols(b, num, flag, st_ids),
             unit_ids.get(b.get("factory_unit"), -1), int(num("unitCapModifier")),
+            plan_cols(b, unit_ids, item_ids), cfloat(num("constructTime", 0) if b["type"] == "Reconstructor" else 0),
         ))
         b["tier"] = int(num("tier"))
     c.append("};")
@@ -1186,7 +1222,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
         rng = un("range", -1)
         if rng < 0 and bl:
             rng = float(bl.get("speed", 1)) * float(bl.get("lifetime", 40))
-        c.append("  {\"%s\", %s, %s, %s, %s, %s, %s, %d, %s, %d, %s, %d, %s, {%s, %s, %s, %d, %s}, %d, %d, %d, %d, %d, %s}," % (
+        c.append("  {\"%s\", %s, %s, %s, %s, %s, %s, %d, %s, %d, %s, %d, %s, {%s, %s, %s, %d, %s}, %d, %d, %d, %d, %d, %s, %d, %d, %s, %s, %s}," % (
             u["name"], cfloat(un("speed", 1.1)), cfloat(un("health", 200)), cfloat(un("hitSize", 6)),
             cfloat(un("rotateSpeed", 5)), cfloat(un("drag", 0.3)), cfloat(un("accel", 0.5)),
             1 if u.get("flying") is True else 0, cfloat(un("mineSpeed", 1)), int(un("mineTier", -1)),
@@ -1196,7 +1232,8 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             cfloat(w.get("y", 0) if isinstance(w.get("y"), (int, float)) else 0),
             1 if w.get("mirror", True) is not False else 0, bullet(bl),
             u.get("spr", -1), u.get("spr_cell", -1), u.get("spr_base", -1), u.get("spr_leg", -1),
-            u.get("spr_weapon", -1), cfloat(un("engineOffset", 5))))
+            u.get("spr_weapon", -1), cfloat(un("engineOffset", 5)),
+            u.get("ai", 0), u.get("target_flag", 0), cfloat(u["repair"][0]), cfloat(u["repair"][1]), cfloat(u["repair"][2])))
     c.append("};")
     st_ids = {st["field"]: i for i, st in enumerate(statuses)}
     c.append("const StatusDef kStatuses[STATUS_COUNT] = {")
@@ -1240,6 +1277,16 @@ def extra_cols(b, num):
 
 
 ATTRIBUTES = ["heat", "spores", "water", "oil"]
+
+
+def plan_cols(b, unit_ids, item_ids):
+    """UnitFactory.plans (unit, time, requirements) and Reconstructor.upgrades pairs."""
+    plans = b.get("plans", [])
+    ps = ", ".join("{%d, %s, {%s}, %d}" % (unit_ids[u], cfloat(t), ", ".join("{%d, %d}" % (item_ids[it], a) for it, a in req[:3]), len(req[:3]))
+                   for u, t, req in plans)
+    ups = b.get("upgrades", [])
+    us = ", ".join("{%d, %d}" % (unit_ids[a], unit_ids[c]) for a, c in ups)
+    return "{%s}, %d, {%s}, %d" % (ps, len(plans), us, len(ups))
 
 
 def defense_cols(b, num, flag, st_ids):

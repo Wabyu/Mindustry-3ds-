@@ -1234,6 +1234,84 @@ static void testGroundRallyPath() {
 
 }
 
+static int countUnits(Game& g, int type, uint8_t team = TeamSharded) { int n = 0; for (auto& u : g.units) if (u.alive && u.type == type && u.team == team) n++; return n; }
+
+static void testLot4b() {
+    // air factory: two plans (flare 900 ticks, mono 2100 ticks), cycled from the configuration grid
+    Game g; arena(g, 60, 40);
+    int af = poweredBlock(g, B_air_factory, 10, 20);
+    Building& f = g.builds[af];
+    CHECK(f.def().nplans == 2 && f.def().plans[1].unit == U_mono && std::fabs(f.def().plans[1].time - 2100) < 1e-3,
+          "air factory plans: flare, mono (60 * 35 ticks, 30 silicon + 15 lead)");
+    f.factorySelected = true; f.plan = 1;
+    Building src; src.team = TeamSharded;
+    CHECK(g.acceptItem(f, src, I_lead) && !g.acceptItem(g.builds[af], src, I_coal), "mono plan accepts lead, not coal");
+    f.items.add(I_silicon, 30); f.items.add(I_lead, 15);
+    int t = 0;
+    while (countUnits(g, U_mono) == 0 && t < 3000) { g.update(1.f); t++; }
+    CHECK(countUnits(g, U_mono) == 1 && t >= 2100 && t < 2200, "mono produced after %d ticks", t);
+    // MinerAI: mines the ore the core lacks, carries itemCapacity (20) and delivers to the core
+    Game m; arena(m, 60, 40);
+    for (int y = 10; y < 14; y++) for (int x = 10; x < 14; x++) m.tile(x, y)->ore = B_ore_copper;
+    Building* core = m.core(TeamSharded);
+    int mono = m.spawnUnit(U_mono, TeamSharded, 30 * tilesize, 30 * tilesize);
+    int maxStack = 0;
+    for (int i = 0; i < 60 * 60; i++) { m.update(1.f); maxStack = std::max(maxStack, m.units[mono].stackAmount); }
+    long got = m.itemsDelivered[I_copper];
+    CHECK(maxStack == 20 && got >= 40 && got % 20 == 0 && core->items.amount[I_copper] == got,
+          "mono mined and delivered %ld copper in 60 s, in stacks of %d", got, maxStack);
+    // BuilderAI: a destroyed wall is rebuilt by a poly with core resources
+    Game p; arena(p, 60, 40);
+    Building* pc = p.core(TeamSharded);
+    pc->items.add(I_copper, 100);
+    int w = p.addBuilding(B_copper_wall, 20, 20, TeamSharded, 0);
+    p.damageBuilding(w, 1e6f);
+    CHECK(p.broken.size() == 1 && !p.buildAt(20, 20), "destroyed wall registered for rebuilding");
+    p.spawnUnit(U_poly, TeamSharded, 50 * tilesize, 30 * tilesize);
+    for (int i = 0; i < 60 * 30 && !(p.buildAt(20, 20) && !p.buildAt(20, 20)->constructing); i++) p.update(1.f);
+    Building* rw = p.buildAt(20, 20);
+    CHECK(rw && rw->block == B_copper_wall && !rw->constructing && pc->items.amount[I_copper] == 94, "poly rebuilt the wall (6 copper from the core)");
+    // RepairFieldAbility: poly heals allied units in range by 5 every 480 ticks
+    int dg = p.spawnUnit(U_dagger, TeamSharded, 50 * tilesize, 30 * tilesize);
+    p.units[dg].health = 100; p.units[dg].isPlayer = true;
+    int pl = -1; for (size_t k = 0; k < p.units.size(); k++) if (p.units[k].alive && p.units[k].type == U_poly) pl = (int)k;
+    p.units[pl].x = p.units[dg].x; p.units[pl].y = p.units[dg].y; p.units[pl].repairTimer = 0;
+    p.plans.clear(); p.broken.clear();
+    for (int i = 0; i < 481; i++) { p.units[pl].x = p.units[dg].x; p.units[pl].y = p.units[dg].y; p.update(1.f); }
+    CHECK(std::fabs(p.units[dg].health - 105) < 1e-3, "poly repair field: dagger healed to %.0f (+5)", p.units[dg].health);
+    // additive reconstructor: ground factory (dagger) -> reconstructor -> mace
+    Game r; arena(r, 60, 40);
+    int gf = poweredBlock(r, B_ground_factory, 10, 20);
+    int rc = r.addBuilding(B_additive_reconstructor, 13, 20, TeamSharded, 0);
+    int bat = r.addBuilding(B_battery_large, 13, 23, TeamSharded, 0);
+    r.builds[bat].powerStored = 50000;
+    r.builds[gf].factorySelected = true;
+    r.builds[gf].items.add(I_silicon, 10); r.builds[gf].items.add(I_lead, 10);
+    r.builds[rc].items.add(I_silicon, 40); r.builds[rc].items.add(I_graphite, 40);
+    int tm = 0, handed = -1;
+    while (countUnits(r, U_mace) == 0 && tm < 3000) { r.update(1.f); tm++; if (handed < 0 && r.builds[rc].payloadUnit == U_dagger) handed = tm; }
+    CHECK(countUnits(r, U_dagger) == 0 && countUnits(r, U_mace) == 1 && handed >= 900 && tm - handed >= 599 && tm - handed < 700,
+          "reconstructor: dagger handed over at %d, mace out %d ticks later (constructTime 600)", handed, tm - handed);
+    CHECK(r.builds[rc].items.total == 0, "reconstructor used 40 silicon + 40 graphite");
+    // save format 6: reconstructor payload, mono stack, rebuild list
+    r.builds[rc].payloadUnit = U_flare; r.builds[rc].progress = 123;
+    int mn = r.spawnUnit(U_mono, TeamSharded, 5 * tilesize, 5 * tilesize);
+    r.units[mn].stackItem = I_lead; r.units[mn].stackAmount = 7;
+    r.broken.push_back({30, 30, B_copper_wall, 0});
+    Game r2;
+    bool ok = loadGame(r2, saveGame(r));
+    int stack = 0; for (auto& u : r2.units) if (u.alive && u.type == U_mono) stack = u.stackAmount;
+    CHECK(ok && r2.buildAt(13, 20)->payloadUnit == U_flare && std::fabs(r2.buildAt(13, 20)->progress - 123) < 1e-3 && stack == 7 && r2.broken.size() == 1,
+          "format 6: reconstructor payload, mono stack and rebuild list restored");
+    // Horizon (enemy bomber, targetFlags factory) flies over a crafter and bombs it (BombBulletType 27 splash)
+    Game h; arena(h, 60, 40);
+    int wall = h.addBuilding(B_graphite_press, 20, 20, TeamSharded, 0);
+    h.spawnUnit(U_horizon, TeamCrux, 40 * tilesize, 20 * tilesize);
+    float hp0 = h.builds[wall].health;
+    for (int i = 0; i < 60 * 10; i++) h.update(1.f);
+    CHECK(!h.builds[wall].alive || h.builds[wall].health < hp0, "horizon bombed the graphite press (factory flag) it flew over");
+}
+
 int main(int argc, char** argv) {
     testGroundRallyPath();
     testUnitFactories();
@@ -1265,6 +1343,7 @@ int main(int argc, char** argv) {
     testLot3Walls();
     testLot3Projectors();
     testLot3Fires();
+    testLot4b();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

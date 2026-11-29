@@ -8,6 +8,7 @@ for t in menu game1 game2; do
   [ -f romfs/music/$t.pcm ] || { mkdir -p romfs/music; ffmpeg -nostdin -v error -y -i upstream/Mindustry/core/assets/music/$t.ogg -vn -ac 2 -ar 22050 -f s16le romfs/music/$t.pcm; }
 done
 mkdir -p romfs/gfx
+rm -f mindustry-3ds.3dsx mindustry-3ds.elf mindustry-3ds.cia  # never package a stale binary
 docker run --rm -v "$PWD":/src -w /src devkitpro/devkitarm:latest bash -c '
   cd build/gfx && for t in *.t3s; do n=${t%.t3s}; /opt/devkitpro/tools/bin/tex3ds -i $t -o /src/romfs/gfx/$n.t3x || exit 1; done
   cd /src && touch build/gen/.stamp romfs/music/*.pcm && make -j4 2>&1 | grep -E "error|warning|built" ; test -f mindustry-3ds.3dsx'

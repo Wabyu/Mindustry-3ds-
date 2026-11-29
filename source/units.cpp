@@ -180,6 +180,11 @@ void Game::updateBullets(float delta) {
         b.x += b.vx * delta; b.y += b.vy * delta;
         b.time += delta;
         bool hit = false;
+        if (d.kind == 7) {  // BombBulletType: collides = false, drag 0.05, splash when it lands
+            b.vx *= std::fmax(0.f, 1.f - 0.05f * delta); b.vy *= std::fmax(0.f, 1.f - 0.05f * delta);
+            if (b.time >= d.lifetime) { splash(*this, b); bulletHit(b, b.x, b.y); b.alive = false; }
+            continue;
+        }
         if (d.kind == 2) {  // artillery only hits on landing
             if (b.time >= d.lifetime) { splash(*this, b); bulletHit(b, b.x, b.y); b.alive = false; }
             continue;
@@ -304,7 +309,15 @@ void Game::updateUnits(float delta) {
         if (u.hitTime > 0) u.hitTime -= delta / 9.f;
         updateStatuses(u, delta);
         if (!u.alive) continue;
+        if (def.repairAmount > 0 && (u.repairTimer += delta) >= def.repairReload) {
+            // RepairFieldAbility: heal allied units in range (the unit itself included)
+            u.repairTimer = 0;
+            for (auto& o : units)
+                if (o.alive && o.team == u.team && std::hypot(o.x - u.x, o.y - u.y) <= def.repairRange)
+                    o.health = std::fmin(o.def().health, o.health + def.repairAmount);
+        }
         if (u.isPlayer) continue;  // moved by updatePlayer()
+        if (u.team == TeamSharded && def.ai == 1 && u.rallyTile < 0) { updateMinerAI(u, (int32_t)i, delta); continue; }
         const uint8_t enemy = u.team == TeamSharded ? TeamCrux : TeamSharded;
         // --- targeting (AIController.findMainTarget / FlyingAI.findMainTarget)
         u.retarget -= delta;
@@ -327,7 +340,10 @@ void Game::updateUnits(float delta) {
                     // flare: targetFlags = {generator, null}
                     for (size_t k = 0; k < builds.size(); k++) {
                         Building& b = builds[k];
-                        if (!b.alive || b.team != TeamSharded || b.def().type != BType::ConsumeGen) continue;
+                        if (!b.alive || b.team != TeamSharded) continue;
+                        BType bt = b.def().type;  // UnitType.targetFlags: generator / factory
+                        if (def.targetFlag == 1 ? bt != BType::ConsumeGen
+                            : def.targetFlag == 2 ? (bt != BType::Crafter && bt != BType::UnitFactory && bt != BType::Separator) : true) continue;
                         float dx = buildX(b) - u.x, dy = buildY(b) - u.y, d2 = dx * dx + dy * dy;
                         if (d2 < bd) { bd = d2; bb = (int)k; }
                     }
@@ -407,13 +423,14 @@ void Game::updateUnits(float delta) {
                 u.routedGoal = -1;
                 u.rallyPath.clear();
             }
+            if (def.ai == 2 && u.rallyTile < 0) updateBuilderAI(u, delta);
         } else if (def.flying) {
             // FlyingAI.moveTo(target, range * 0.8)
             float gx = tgx, gy = tgy;
             if (!hasTarget) { Building* c = closestCore(TeamSharded, u.x, u.y); if (c) { gx = buildX(*c); gy = buildY(*c); hasTarget = true; tgx = gx; tgy = gy; } }
             if (hasTarget) {
                 float dx = gx - u.x, dy = gy - u.y, dist = std::sqrt(dx * dx + dy * dy);
-                float stop = def.range * 0.8f;
+                float stop = def.ai == 3 ? 0.f : def.range * 0.8f;  // circleTarget: pass over the target
                 if (dist > stop) { mx = dx / dist; my = dy / dist; }
             }
             float ax = mx * def.speed * u.speedMul, ay = my * def.speed * u.speedMul;
@@ -481,10 +498,13 @@ void Game::updateUnits(float delta) {
         u.rotation = moveToward(u.rotation, faceAngle, def.rotateSpeed * delta);
         float period = def.weapon.mirror ? def.weapon.reload / 2 : def.weapon.reload;
         u.reload[0] -= delta * u.reloadMul;
-        if (hasTarget && u.reload[0] <= 0) {
+        const BulletDef& wb = def.weapon.bullet;
+        bool armed = wb.damage > 0 || wb.splashDamage > 0;
+        if (armed && hasTarget && u.reload[0] <= 0) {
             float dx = tgx - u.x, dy = tgy - u.y;
-            float r = def.range + 8;
-            if (dx * dx + dy * dy <= r * r && angleDist(u.rotation, faceAngle) < 25) {
+            // bombs (BombBulletType) drop straight down: only over the target (bullet range + its size)
+            float r = wb.kind == 7 ? wb.splashRadius + def.hitSize : def.range + 8;
+            if (dx * dx + dy * dy <= r * r && (wb.kind == 7 || angleDist(u.rotation, faceAngle) < 25)) {
                 float side = def.weapon.mirror ? (u.side ? 1.f : -1.f) : 0.f;
                 u.side ^= 1;
                 float rad = (u.rotation - 90) * 0.0174533f;
@@ -522,6 +542,95 @@ void Game::updateUnits(float delta) {
     }
 }
 
+// ---------------------------------------------------------------- support AIs
+static void flyToward(Unit& u, float gx, float gy, float stop, float delta) {
+    const UnitDef& d = u.def();
+    float dx = gx - u.x, dy = gy - u.y, dist = std::sqrt(dx * dx + dy * dy);
+    float mx = 0, my = 0;
+    if (dist > stop && dist > 0.01f) { mx = dx / dist; my = dy / dist; }
+    u.vx = lerp(u.vx, mx * d.speed * u.speedMul, std::fmin(1.f, d.accel * delta));
+    u.vy = lerp(u.vy, my * d.speed * u.speedMul, std::fmin(1.f, d.accel * delta));
+    u.x += u.vx * delta; u.y += u.vy * delta;
+    if (mx != 0 || my != 0) u.rotation = moveToward(u.rotation, angleDeg(mx, my), d.rotateSpeed * delta);
+}
+
+// MinerAI: mine the ported ore the core has least of, return to the core when the stack is full
+void Game::updateMinerAI(Unit& u, int32_t idx, float delta) {
+    (void)idx;
+    const UnitDef& d = u.def();
+    Building* c = closestCore(u.team, u.x, u.y);
+    if (!c) return;
+    if (oreIndexDirty) {  // BlockIndexer ore lists: overlay ores of UnitType.mineItems
+        for (auto& v : oreTiles) v.clear();
+        for (int i = 0; i < width * height; i++)
+            if (tiles[i].ore && kBlocks[tiles[i].ore].itemDrop >= 0) oreTiles[kBlocks[tiles[i].ore].itemDrop].push_back(i);
+        oreIndexDirty = false;
+    }
+    float cx = c->tx * tilesize + (c->def().size % 2 == 0 ? tilesize / 2 : 0), cy = c->ty * tilesize + (c->def().size % 2 == 0 ? tilesize / 2 : 0);
+    if (u.mining) {
+        if ((u.retarget -= delta) <= 0 || u.mineItem < 0) {
+            u.retarget = 60;
+            static const int16_t mineItems[] = {I_copper, I_lead, I_titanium, I_thorium};  // UnitType.mineItems
+            int best = -1;
+            for (int16_t it : mineItems)
+                if (kItems[it].hardness <= d.mineTier && !oreTiles[it].empty() && (best < 0 || c->items.amount[it] < c->items.amount[best])) best = it;
+            if (best != u.mineItem) { u.mineItem = (int8_t)best; u.mineTile = -1; }
+        }
+        if (u.mineItem < 0) { flyToward(u, cx, cy, d.range, delta); return; }
+        if (u.stackAmount >= d.itemCapacity || (u.stackItem >= 0 && u.stackItem != u.mineItem)) { u.mining = false; u.mineTile = -1; return; }
+        if (u.mineTile < 0 || !canMine(u, u.mineTile)) {  // indexer.findClosestOre
+            float bd = 1e30f; int bt = -1;
+            for (int32_t t : oreTiles[u.mineItem]) {
+                if (tiles[t].build >= 0) continue;
+                float dx = (t % width) * tilesize - u.x, dy = (t / width) * tilesize - u.y, d2 = dx * dx + dy * dy;
+                if (d2 < bd) { bd = d2; bt = t; }
+            }
+            u.mineTile = -1;
+            if (bt < 0) return;
+            float ox = (bt % width) * tilesize, oy = (bt / width) * tilesize;
+            if (bd > mineRange * mineRange) { flyToward(u, ox, oy, mineRange / 2.f, delta); return; }
+            u.mineTile = bt;
+        }
+        float ox = (u.mineTile % width) * tilesize, oy = (u.mineTile / width) * tilesize;
+        flyToward(u, ox, oy, mineRange / 2.f, delta);
+        updateMining(u, delta);
+    } else {
+        u.mineTile = -1;
+        float r = d.range + c->def().size * tilesize / 2.f;
+        if ((cx - u.x) * (cx - u.x) + (cy - u.y) * (cy - u.y) <= r * r) {
+            for (int k = 0; k < u.stackAmount; k++) handleItem(*c, *c, u.stackItem);  // Call.transferItemTo
+            u.stackAmount = 0; u.stackItem = -1; u.mining = true;
+        }
+        flyToward(u, cx, cy, d.range / 1.8f, delta);  // circle(core, range / 1.8)
+    }
+}
+
+// BuilderAI (rebuild command): rebuild destroyed blocks, help with queued plans, else follow the player
+void Game::updateBuilderAI(Unit& u, float delta) {
+    Building* c = core(u.team);
+    if (!c) return;
+    if (plans.empty()) {
+        while (!broken.empty()) {
+            Broken r = broken.front();
+            broken.erase(broken.begin());
+            const BlockDef& d = kBlocks[r.block];
+            bool afford = true;  // BuilderAI: core.items.has(block.requirements)
+            for (int i = 0; i < d.nreq; i++) if (!c->items.has(d.req[i].item, d.req[i].amount)) afford = false;
+            if (!afford || !validPlace(r.block, r.tx, r.ty, r.rotation, u.team, false)) continue;
+            plans.push_back({r.tx, r.ty, r.block, r.rotation, false});
+            break;
+        }
+    }
+    if (!plans.empty()) {
+        const BuildPlan& p = plans.front();
+        float off = kBlocks[p.block].size % 2 == 0 ? tilesize / 2 : 0;
+        flyToward(u, p.tx * tilesize + off, p.ty * tilesize + off, buildRange * 0.5f, delta);
+        updateBuilder(u, delta);
+        return;
+    }
+    if (player >= 0 && units[player].alive) flyToward(u, units[player].x, units[player].y, 40.f, delta);
+}
+
 // ---------------------------------------------------------------- player
 bool Game::canMine(const Unit& u, int tileIdx) {
     if (tileIdx < 0 || tileIdx >= width * height) return false;
@@ -546,7 +655,7 @@ void Game::updateMining(Unit& u, float delta) {
         u.mineTimer = 0;
         Building* c = closestCore(u.team, u.x, u.y);
         float cx = c ? buildX(*c) - u.x : 1e9f, cy = c ? buildY(*c) - u.y : 1e9f;
-        if (c && cx * cx + cy * cy <= mineTransferRange * mineTransferRange) {
+        if (u.isPlayer && c && cx * cx + cy * cy <= mineTransferRange * mineTransferRange) {
             handleItem(*c, *c, item);  // offloadImmediately for player units
             addEffect(mx, my, kItems[item].color, 2, 12, 0);
         } else if ((u.stackItem == item || u.stackItem < 0) && u.stackAmount < u.def().itemCapacity) {

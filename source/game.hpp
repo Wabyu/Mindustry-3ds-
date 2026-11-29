@@ -66,6 +66,8 @@ struct Building {
     float progress = 0, warmup = 0, timeDrilled = 0, totalProgress = 0;
     int16_t dominantItem = -1; int dominantItems = 0;
     bool factorySelected = false, payloadReady = false;
+    int8_t plan = 0;               // UnitFactory.currentPlan (when factorySelected)
+    int16_t payloadUnit = -1;      // Reconstructor payload (unit type)
     int32_t rallyTile = -1;
     // Generator
     float generateTime = 0, productionEfficiency = 0;
@@ -122,6 +124,9 @@ struct Unit {
     int32_t routedGoal = -1;
     uint32_t routeRevision = 0;
     std::vector<int32_t> rallyPath;
+    float repairTimer = 0;         // RepairFieldAbility
+    int8_t mineItem = -1;          // MinerAI.targetItem
+    bool mining = true;            // MinerAI.mining (false: returning to the core)
     bool isPlayer = false;
     float hitTime = 0;
     // StatusComp: active effects and the multipliers they give this tick
@@ -269,6 +274,14 @@ public:
     // units
     int32_t spawnUnit(int16_t type, uint8_t team, float x, float y);
     void updateFactory(Building& b, float delta);
+    void updateReconstructor(Building& b, float delta);
+    bool deployUnit(Building& b, int16_t type);  // spawn at the block front (cap, exit and reconstructor checks)
+    // destroyed blocks of the player team, rebuilt by BuilderAI units (Teams.TeamData.plans)
+    struct Broken { int tx, ty; int16_t block; uint8_t rotation; };
+    std::vector<Broken> broken;
+    std::vector<int32_t> oreTiles[ITEM_COUNT]; bool oreIndexDirty = true;  // indexer ore lists (MinerAI)
+    void updateMinerAI(Unit& u, int32_t idx, float delta);
+    void updateBuilderAI(Unit& u, float delta);
     uint32_t groundRevision = 0;
     void updateUnits(float delta);
     void updateBullets(float delta);
@@ -332,6 +345,12 @@ public:
     long itemsDelivered[ITEM_COUNT] = {};
     int unitsKilled = 0;
 };
+
+inline const BlockDef::UnitPlan& factoryPlan(const Building& b) {
+    const BlockDef& d = b.def();
+    int i = (b.plan >= 0 && b.plan < d.nplans) ? b.plan : 0;
+    return d.plans[i];
+}
 
 // Conveyor.draw: frame = enabled && clogHeat <= 0.5 ? (int)(Time.time * speed * 8 * efficiency) % 4 : 0.
 // No item is required: an empty belt keeps scrolling.

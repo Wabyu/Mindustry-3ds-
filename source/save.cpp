@@ -12,7 +12,8 @@ constexpr uint32_t kMagic = 0x5333444d;  // "MD3S"
 // 3 = 0.4: crafter output liquid slot and reactor heat
 // 4 = 0.4 lot 3: projector charge, shield buildup, unit status effects, fires
 // 5 = unit factories, finished payloads and rally orders
-constexpr uint16_t kVersion = 5;
+// 6 = lot 4b: factory plan index, reconstructor payload, unit stacks, blocks to rebuild
+constexpr uint16_t kVersion = 6;
 
 struct Out {
     std::vector<uint8_t>& d;
@@ -80,6 +81,8 @@ std::vector<uint8_t> saveGame(const Game& g) {
         if (b.def().type == BType::UnitFactory) {
             o.put((uint8_t)b.factorySelected); o.put((uint8_t)b.payloadReady); o.put(b.rallyTile);
         }
+        o.put(b.plan); o.put(b.payloadUnit);
+        if (b.def().type == BType::Reconstructor) o.put((uint8_t)b.payloadReady);
         o.put(b.charge); o.put(b.buildup); o.put((uint8_t)b.broken);
     }
     uint16_t nu = 0;
@@ -89,6 +92,7 @@ std::vector<uint8_t> saveGame(const Game& g) {
         if (!u.alive || u.isPlayer) continue;
         o.put(u.type); o.put(u.team); o.put(u.x); o.put(u.y); o.put(u.rotation); o.put(u.health); o.put(u.shield);
         o.put(u.rallyTile);
+        o.put(u.stackItem); o.put((int32_t)u.stackAmount); o.put((uint8_t)u.mining);
         o.put(u.nstatus);
         for (int k = 0; k < u.nstatus; k++) { o.put(u.statuses[k].id); o.put(u.statuses[k].time); }
     }
@@ -97,6 +101,8 @@ std::vector<uint8_t> saveGame(const Game& g) {
     for (int i = 0; i < ITEM_COUNT; i++) o.put((int32_t)g.itemsDelivered[i]);
     o.put((uint16_t)g.fires.size());
     for (auto& f : g.fires) { o.put(f.tile); o.put(f.time); o.put(f.lifetime); }
+    o.put((uint16_t)g.broken.size());
+    for (auto& r : g.broken) { o.put((int16_t)r.tx); o.put((int16_t)r.ty); o.put(r.block); o.put(r.rotation); }
     return data;
 }
 
@@ -203,6 +209,12 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
             b.rallyTile = in.get<int32_t>();
             if (b.rallyTile < -1 || b.rallyTile >= (int)n) return false;
         }
+        if (version >= 6) {
+            int8_t plan = in.get<int8_t>(); int16_t pu = in.get<int16_t>();
+            if (b.def().type == BType::UnitFactory && plan >= 0 && plan < b.def().nplans) b.plan = plan;
+            if (b.def().type == BType::Reconstructor && pu >= 0 && pu < UNIT_COUNT) b.payloadUnit = pu;
+            if (b.def().type == BType::Reconstructor) b.payloadReady = in.get<uint8_t>() != 0 && b.payloadUnit >= 0;
+        }
         if (version >= 4) {
             b.charge = in.get<float>(); b.buildup = std::fmax(0.f, in.get<float>()); b.broken = in.get<uint8_t>() != 0;
         }
@@ -222,6 +234,11 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
             int32_t rally = in.get<int32_t>();
             if (rally < -1 || rally >= (int)n) return false;
             if (u >= 0) ng.units[u].rallyTile = rally;
+        }
+        if (version >= 6) {
+            int16_t si = in.get<int16_t>(); int32_t sa = in.get<int32_t>(); bool mining = in.get<uint8_t>() != 0;
+            if (u >= 0 && si >= 0 && si < ITEM_COUNT && sa > 0) { ng.units[u].stackItem = si; ng.units[u].stackAmount = std::min((int)sa, kUnits[type].itemCapacity); }
+            if (u >= 0) ng.units[u].mining = mining;
         }
         if (version >= 4) {
             uint8_t ns = in.get<uint8_t>();
@@ -244,6 +261,13 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         for (int i = 0; i < nf && in.ok; i++) {
             int32_t t = in.get<int32_t>(); float time = in.get<float>(), life = in.get<float>();
             if (t >= 0 && t < ng.width * ng.height && ng.fires.size() < 160) ng.fires.push_back({t, time, life, randf() * 40, randf() * 22, 20, randf() * 39});
+        }
+    }
+    if (version >= 6) {
+        uint16_t nb = in.get<uint16_t>();
+        for (int i = 0; i < nb && in.ok; i++) {
+            int16_t tx = in.get<int16_t>(), ty = in.get<int16_t>(); int16_t blk = (int16_t)mapId(in.get<int16_t>()); uint8_t rot = in.get<uint8_t>();
+            if (blk > 0 && tx >= 0 && ty >= 0 && tx < ng.width && ty < ng.height && ng.broken.size() < 64) ng.broken.push_back({tx, ty, blk, (uint8_t)(rot & 3)});
         }
     }
     if (!in.ok) return false;

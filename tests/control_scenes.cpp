@@ -361,6 +361,28 @@ int main(int argc, char** argv) {
         if (g.builds[id].rallyTile != target || g.units[ally].rallyTile != target || g.units[other].rallyTile != -1)
             return 1;
     }
+    {
+        App ui;
+        ui.init();
+        ui.screen = Screen::Game;
+        Game& g = ui.game;
+        emptyMap(g, 32, 32, B_stone);
+        g.addBuilding(B_core_shard, 4, 4, TeamSharded, 0);
+        ui.configuring = g.addBuilding(B_air_factory, 12, 12, TeamSharded, 0);
+        Building& factory = g.builds[ui.configuring];
+        ui.category = CatUnits;
+        ui.camX = ui.camY = 12 * tilesize;
+        platform::Input tap;
+        tap.touchStart = true; tap.touchX = 50; tap.touchY = 144;
+        ui.frame(tap, 1);
+        if (!factory.factorySelected || factoryPlan(factory).unit != U_mono) return 1;
+        record(ui, "air_factory_plans");
+        ui.frame(tap, 1);
+        if (factory.factorySelected) return 1;
+        tap.touchY = 104;
+        ui.frame(tap, 1);
+        if (!factory.factorySelected || factoryPlan(factory).unit != U_flare) return 1;
+    }
     std::printf("scenes written to %s\n", outDir.c_str());
     return 0;
 }

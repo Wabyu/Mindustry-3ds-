@@ -16,9 +16,21 @@ static const uint32_t kTeamColor[3] = {0x4d4e58ff, 0xffd37fff, 0xf25555ff};  // 
 static const uint32_t kAccent = 0xffd37fff;    // Pal.accent
 static const uint32_t kPanel = 0x252525e6;
 static const uint32_t kPanelLight = 0x454545ff;
-static const uint32_t kGray = 0x9a9a9aff;
+static const uint32_t kGray = 0xb5b8bbff;
 static const uint32_t kRed = 0xe55454ff;      // Pal.remove
 static const float kZoom = 2.f;               // screen pixels per world unit (16 px per tile)
+
+// A raised face for touch targets; the accent edge identifies the active choice.
+static void choiceFace(float x, float y, float w, float h, bool active, bool enabled = true) {
+    gfx::rect(x, y, w, h, active ? 0x514a3aff : enabled ? 0x35373aff : 0x26282aff);
+    gfx::rect(x, y + h - 2, w, 2, active ? kAccent : 0x505357ff);
+}
+
+static void panelHeader(const std::string& title, float y) {
+    gfx::rect(0, y, 320, 28, kPanel);
+    gfx::rect(8, y + 25, 304, 1, 0x626366ff);
+    gfx::text(12, y + 2, 0.59f, kAccent, title.c_str());
+}
 
 // ---------------------------------------------------------------- language
 void Lang::load(const std::string& c) {
@@ -315,7 +327,7 @@ void App::updatePause(const Input& in) {
         writeFileAtomic(dataPath("volume.bin"), {static_cast<uint8_t>(musicVolume)});
         return;
     }
-    if (in.down & KX) {  // autosave interval: 2, 5, 10 minutes or off
+    if ((in.down & KX) || (in.touchStart && in.touchX >= 30 && in.touchX < 290 && in.touchY >= 49 && in.touchY < 69)) {  // autosave interval: 2, 5, 10 minutes or off
         autosaveMinutes = autosaveMinutes == 2 ? 5 : autosaveMinutes == 5 ? 10 : autosaveMinutes == 10 ? 0 : 2;
         writeFileAtomic(dataPath("autosave.bin"), {autosaveMinutes});
         return;
@@ -325,7 +337,7 @@ void App::updatePause(const Input& in) {
     int choice = -1;
     if (in.down & KA) choice = pauseIndex;
     if (in.down & (KB | KStart)) choice = 0;
-    if (in.touchStart)
+    if (in.touchStart && in.touchX >= 30 && in.touchX < 290)
         for (int i = 0; i < 3; i++) if (in.touchY >= 70 + i * 44 && in.touchY < 108 + i * 44) choice = i;
     if (choice == 0) screen = Screen::Game;
     if (choice == 1) { saveCurrent(); screen = Screen::Menu; loadCampaign(); }
@@ -542,6 +554,19 @@ struct PalettePage {
 
 static const int kTabY = 56, kTabH = 26, kGridY = 84, kCellW = 45, kCellH = 40, kCols = 7, kInfoY = 166;
 
+// The first row keeps the original plan and command-group touch targets.
+struct FactoryCell {
+    int x, y, w;
+    bool hit(int px, int py) const {
+        return px >= x && px < x + w && py >= y && py < y + kCellH - 3;
+    }
+};
+static FactoryCell factoryCell(int plan) {
+    if (plan == 0) return {3, kGridY, 154};
+    return {plan == 1 ? 3 : 161, kGridY + kCellH, 154};
+}
+static constexpr FactoryCell groupCell{161, kGridY, 156};
+
 void App::touchUi(int x, int y) {
     if (y < 20 && x > 236) {  // next wave
         if (game.wavesEnabled && !game.waves.empty()) { game.runWave(); game.wavetime = game.waveSpacing; }
@@ -567,14 +592,13 @@ void App::touchUi(int x, int y) {
     if (configuring >= 0 && game.builds[configuring].def().type == BType::UnitFactory &&
         y >= kGridY && y < kGridY + 2 * kCellH) {
         Building& b = game.builds[configuring];
-        if (x >= 3 && x < 157 && y < kGridY + kCellH - 3) {
-            // UnitFactory.configure(plan): cycle none -> plan 0 -> plan 1 ... -> none
-            if (!b.factorySelected) { b.factorySelected = true; b.plan = 0; }
-            else if (b.plan + 1 < b.def().nplans) b.plan++;
-            else { b.factorySelected = false; b.plan = 0; }
+        if (groupCell.hit(x, y)) commandDeployed = !commandDeployed;
+        for (int i = 0; i < b.def().nplans; ++i) {
+            if (!factoryCell(i).hit(x, y)) continue;
+            b.factorySelected = !b.factorySelected || b.plan != i;
+            b.plan = b.factorySelected ? i : 0;
             b.progress = 0;
-        } else if (x >= 161 && x < 317 && y < kGridY + kCellH - 3) {
-            commandDeployed = !commandDeployed;
+            break;
         }
         return;
     }
@@ -888,8 +912,11 @@ void App::drawInspect(const Building& b) {
     const BlockDef& d = b.def();
     StatusInfo st = game.status(b);
     gfx::rect(0, 166, 320, 45, kPanel);
-    if (d.sprIcon >= 0) gfx::sprite(d.sprIcon, 21, 188);
-    gfx::text(42, 168, 0.43f, kAccent, lang.blockName(b.block).c_str());
+    gfx::rect(3, 168, 35, 39, 0x343639ff);
+    if (d.sprIcon >= 0) gfx::sprite(d.sprIcon, 21, 186);
+    float hp = std::clamp(b.health / std::fmax(1.f, d.health), 0.f, 1.f);
+    gfx::rect(4, 205, 33, 3, kPanelLight);
+    gfx::rect(4, 205, 33 * hp, 3, hp < 0.35f ? kRed : 0x83c98aff);
     // BlockStatus colours: active 5ce677, noOutput orange, noInput Pal.remove
     uint32_t led = st.status == Status::Active ? 0x5ce677ff : st.status == Status::NoOutput ? 0xffa500ff
                  : st.status == Status::Constructing ? kAccent : kRed;
@@ -1024,8 +1051,12 @@ void App::drawInspect(const Building& b) {
         gfx::text(x, 168, 0.38f, 0xffffffff, buf, 2);
         gfx::sprite(kItems[i].spr, x - w - 9, 175);
         x -= w + 22;
-        if (x < 200) break;
+        if (x < 226) break;
     }
+    std::string title = lang.blockName(b.block);
+    float width = gfx::textWidth(title.c_str(), 0.43f);
+    float scale = 0.43f * std::min(1.f, (x - 46.f) / std::fmax(width, 1.f));
+    gfx::text(42, 168, scale, kAccent, title.c_str());
 }
 
 void App::draw() {
@@ -1497,20 +1528,22 @@ void App::drawBottom() {
     gfx::begin(gfx::Bottom, 0x1a1a1aff);
     if (screen == Screen::Pause) {
         const char* items[3] = {"resume", "savequit", "quit"};
-        gfx::text(160, 18, 0.7f, kAccent, lang.ui("paused").c_str(), 1);
+        panelHeader(lang.ui("paused"), 3);
         // measured on this console: frames per second, CPU time of the simulation and of the draw calls
         std::snprintf(buf, sizeof buf, "%.1f FPS   sim %.1f ms   %s %.1f ms", perf.fps, perf.simMs, lang.ui("drawcpu").c_str(), perf.drawMs);
-        gfx::text(160, 40, 0.38f, kGray, buf, 1);
+        gfx::text(160, 33, 0.38f, kGray, buf, 1);
         for (int i = 0; i < 3; i++) {
             float y = 70 + i * 44;
-            gfx::rect(30, y, 260, 38, i == pauseIndex ? kPanelLight : kPanel);
-            if (i == pauseIndex) gfx::rectLine(30, y, 260, 38, 2, kAccent);
+            choiceFace(30, y, 260, 38, i == pauseIndex);
             gfx::text(160, y + 10, 0.55f, 0xffffffff, lang.ui(items[i]).c_str(), 1);
         }
         if (autosaveMinutes) std::snprintf(buf, sizeof buf, "%s %u min", lang.ui("autosave").c_str(), autosaveMinutes);
         else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("autosave").c_str(), lang.ui("off").c_str());
-        gfx::text(160, 54, 0.38f, kGray, buf, 1);
+        choiceFace(30, 49, 260, 20, false);
+        gfx::text(160, 51, 0.40f, 0xffffffff, buf, 1);
         std::snprintf(buf, sizeof buf, "L   -       BGM  %u%%       +   R", musicVolume);
+        gfx::rect(30, 231, 260, 3, kPanelLight);
+        gfx::rect(30, 231, 260.f * musicVolume / 100.f, 3, kAccent);
         gfx::text(160, 209, 0.5f, kAccent, buf, 1);
         return;
     }
@@ -1567,22 +1600,31 @@ void App::drawBottom() {
                        g.builds[configuring].def().type == BType::UnitFactory;
     if (factoryGrid) {
         const Building& b = g.builds[configuring];
-        const UnitDef& unit = kUnits[factoryPlan(b).unit];
-        gfx::rect(3, kGridY, 154, kCellH - 3, kPanelLight);
-        if (b.factorySelected) gfx::rectLine(3, kGridY, 154, kCellH - 3, 2, kAccent);
-        gfx::rect(161, kGridY, 156, kCellH - 3, kPanelLight);
-        if (commandDeployed) gfx::rectLine(161, kGridY, 156, kCellH - 3, 2, kAccent);
+        for (int i = 0; i < b.def().nplans; ++i) {
+            FactoryCell cell = factoryCell(i);
+            const auto& plan = b.def().plans[i];
+            const UnitDef& unit = kUnits[plan.unit];
+            choiceFace(cell.x, cell.y, cell.w, kCellH - 3, b.factorySelected && b.plan == i);
+            gfx::sprite(unit.spr, cell.x + 17, cell.y + 18);
+            gfx::text(cell.x + 36, cell.y + 1, 0.45f, 0xffffffff, lang.get(std::string("unit.") + unit.name + ".name", unit.name).c_str());
+            float x = cell.x + 36;
+            for (int j = 0; j < plan.nreq; ++j) {
+                const Stack& cost = plan.req[j];
+                gfx::sprite(kItems[cost.item].spr, x + 5, cell.y + 25, 0, 0.75f, 0.75f);
+                std::snprintf(buf, sizeof buf, "%d", cost.amount);
+                gfx::text(x + 12, cell.y + 18, 0.38f, b.items.has(cost.item, cost.amount) ? 0xffffffff : kRed, buf);
+                x += 37;
+            }
+        }
+        choiceFace(groupCell.x, groupCell.y, groupCell.w, kCellH - 3, commandDeployed);
         gfx::text(239, kGridY + 10, 0.43f, 0xffffffff, lang.ui("cfg.group").c_str(), 1);
-        gfx::sprite(unit.spr, 25, kGridY + (kCellH - 3) / 2.f);
-        gfx::text(49, kGridY + 9, 0.5f, 0xffffffff, lang.get(std::string("unit.") + unit.name + ".name", unit.name).c_str());
     }
     if (itemGrid) {
         // ItemSelection: 8 x 2 grid of item icons, the selected one framed in accent
         int sel = g.builds[configuring].sortItem;
         for (int i = 0; i < ITEM_COUNT; i++) {
             float x = (i % 8) * 40 + 2, y = kGridY + (i / 8) * kCellH;
-            gfx::rect(x, y, 37, kCellH - 3, i == sel ? kPanelLight : kPanel);
-            if (i == sel) gfx::rectLine(x, y, 37, kCellH - 3, 2, kAccent);
+            choiceFace(x, y, 37, kCellH - 3, i == sel);
             gfx::sprite(kItems[i].spr, x + 18.5f, y + (kCellH - 3) / 2.f, 0, 1, 1);
         }
     }
@@ -1596,8 +1638,7 @@ void App::drawBottom() {
         bool afford = c != nullptr;
         for (int r = 0; r < d.nreq && c; r++) if (c->items.amount[d.req[r].item] < d.req[r].amount) afford = false;
         bool sel = (int)i == selIndex && mode == Mode::Build;
-        gfx::rect(x, y, kCellW - 4, kCellH - 3, sel ? kPanelLight : kPanel);
-        if (sel) gfx::rectLine(x, y, kCellW - 4, kCellH - 3, 2, kAccent);
+        choiceFace(x, y, kCellW - 4, kCellH - 3, sel, afford);
         if (d.sprIcon >= 0)
             gfx::sprite(d.sprIcon, x + (kCellW - 4) / 2.f, y + (kCellH - 3) / 2.f, 0, 1, 1,
                         afford ? 0xffffffff : 0x9a9a9aff, afford ? 0 : 0.55f);  // Pal.gray tint when unaffordable
@@ -1660,15 +1701,18 @@ void App::drawMenu() {
     if (toastTime > 0) gfx::text(200, 190, 0.45f, kRed, toast.c_str(), 1);
 
     gfx::begin(gfx::Bottom, 0x1a1a1aff);
-    gfx::text(160, 6, 0.55f, kAccent, lang.ui("sectors").c_str(), 1);
+    panelHeader(lang.ui("sectors"), 1);
     for (int i = 0; i <= SECTOR_COUNT; i++) {
         float y = 34 + i * 34;
         bool sel = i == menuIndex;
-        gfx::rect(8, y, 304, 30, sel ? kPanelLight : kPanel);
-        if (sel) gfx::rectLine(8, y, 304, 30, 2, kAccent);
+        bool available = i == SECTOR_COUNT || i == 0 || captured[i - 1] || captured[i] || hasSave[i];
+        choiceFace(8, y, 304, 30, sel, available);
         if (i == SECTOR_COUNT) { gfx::text(160, y + 7, 0.5f, 0xffffffff, lang.ui("exit").c_str(), 1); continue; }
-        bool open = i == 0 || captured[i - 1] || captured[i] || hasSave[i];
-        gfx::text(16, y + 3, 0.5f, open ? 0xffffffff : kGray, lang.sectorName(i).c_str());
+        if (!available) {
+            gfx::rectLine(295, y + 9, 8, 9, 1, kGray);
+            gfx::rect(293, y + 15, 12, 8, kGray);
+        }
+        gfx::text(16, y + 3, 0.5f, available ? 0xffffffff : kGray, lang.sectorName(i).c_str());
         if (captured[i]) std::snprintf(buf, sizeof buf, "%s", lang.ui("done").c_str());
         else std::snprintf(buf, sizeof buf, "%s %d %s", lang.ui("survive").c_str(), kSectors[i].captureWave, lang.ui("waves").c_str());
         gfx::text(16, y + 17, 0.36f, captured[i] ? kAccent : kGray, buf);

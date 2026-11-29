@@ -18,7 +18,7 @@ Contraintes à garder :
 - Build : `ffmpeg` sur l'hôte pour `romfs/music/*.pcm` si le conteneur devkitARM n'en a pas.
 
 Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dans le conteneur devkitARM, CIA vérifié) ; `SKIP_ATLAS=1 sh tests/run_scenes.sh` après `tools/atlas_debug.sh` dans le conteneur ; `tests/defense_shots.cpp` pour les captures du lot 3.
-**En jeu (lot 4a).** Ouvrir la catégorie Unités et orienter la sortie avec X avant la pose. Alimenter l’usine en électricité et en matériaux. Appuyer sur A sur l’usine puis toucher Dagger ou Flare pour lancer la production. Désélectionner le plan remet le cycle en cours à zéro et conserve les matériaux. Un cycle dure 15 secondes à pleine puissance. La sortie doit être libre. Une unité prête attend si la sortie est bloquée ou le plafond atteint.
+**En jeu (lot 4a).** Ouvrir la catégorie Unités et orienter la sortie avec X avant la pose. Alimenter l’usine en électricité et en matériaux. Appuyer sur A sur l’usine puis toucher directement le plan voulu (Dagger au sol, Flare ou Mono dans l’usine aérienne). Désélectionner le plan remet le cycle en cours à zéro et conserve les matériaux. Un cycle dure 15 secondes à pleine puissance. La sortie doit être libre. Une unité prête attend si la sortie est bloquée ou le plafond atteint.
 
 **Ralliement.** Dans la configuration de l’usine, placer le curseur sur la destination et valider avec A. Les prochaines unités y vont. Activer « Commander le groupe » avant de valider transmet aussi l’ordre aux unités alliées du même type déjà sorties. Valider sur l’usine efface l’ordre. Les unités terrestres contournent les murs et l’eau profonde. Si un passage est fermé, elles reprennent leur ordre quand le terrain redevient praticable.
 
@@ -27,3 +27,5 @@ Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dan
 **Interfaces à retravailler (demande du 29/11/2026).** Reprendre les interfaces (palette, fiches de blocs, grilles de configuration, menus, pause) pour qu'elles collent à Mindustry d'origine (disposition, aspect, menus) tout en restant pratiques sur 3DS XL : deux écrans, tactile, croix et boutons. Valider avec l'utilisateur avant les gros changements de disposition.
 
 Suite : fin du lot 5 (schémas, minimap, catalogue), puis lot 6 (progression).
+
+**Interfaces tactiles.** Les plans de l’usine affichent leurs ingrédients. La fiche d’inspection porte une jauge de vie sous l’icône du bâtiment. Dans le menu pause, toucher la ligne d’autosauvegarde ou appuyer sur X change son intervalle. [Aperçu des écrans rendu sur PC](captures/interfaces_tactiles.png).

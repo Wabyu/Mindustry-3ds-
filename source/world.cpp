@@ -246,7 +246,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     }
     // Pathfinder costs only change for solid blocks (walls, turrets, drills...);
     // conveyors are walkable, so placing them does not trigger a 65k-tile Dijkstra on the ARM11.
-    if (kBlocks[block].solid) flowDirty = true;
+    if (kBlocks[block].solid) { flowDirty = true; ++groundRevision; }
     return idx;
 }
 
@@ -266,6 +266,7 @@ void Game::removeBuilding(int32_t idx, bool destroyed) {
     for (auto& o : builds) if (o.alive && o.link >= 0 && o.link == b.ty * width + b.tx && o.def().type != BType::StackConveyor) o.link = -1;
     std::vector<int32_t> prox = b.proximity;
     if (b.def().solid) flowDirty = true;
+    if (b.def().solid || b.constructing) ++groundRevision;
     b.alive = false;
     b.proximity.clear();
     freeBuilds.push_back(idx);
@@ -642,6 +643,13 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
             // end of a bridge chain: only accept from bridges linked into it
             return source.def().type == BType::Bridge && source.link == b.ty * width + b.tx;
         }
+        case BType::UnitFactory:
+            if (!b.factorySelected || source.team != b.team) return false;
+            for (int i = 0; i < d.nconsumes; i++) {
+                const Stack& cost = d.consumes[i];
+                if (cost.item == item) return b.items.amount[item] < 2 * cost.amount;
+            }
+            return false;
         case BType::Crafter: case BType::Reactor:
             return consumesItem(d, item) && b.items.amount[item] < d.itemCapacity;
         case BType::ConsumeGen:

@@ -11,7 +11,8 @@ constexpr uint32_t kMagic = 0x5333444d;  // "MD3S"
 // 2 = 0.3: block name table + liquids
 // 3 = 0.4: crafter output liquid slot and reactor heat
 // 4 = 0.4 lot 3: projector charge, shield buildup, unit status effects, fires
-constexpr uint16_t kVersion = 4;
+// 5 = unit factories, finished payloads and rally orders
+constexpr uint16_t kVersion = 5;
 
 struct Out {
     std::vector<uint8_t>& d;
@@ -76,6 +77,9 @@ std::vector<uint8_t> saveGame(const Game& g) {
         for (int16_t it : b.bufItem) o.put(it);
         o.put(b.liquid); o.put(b.liquidAmount);
         o.put(b.outLiquid); o.put(b.outAmount); o.put(b.heat);
+        if (b.def().type == BType::UnitFactory) {
+            o.put((uint8_t)b.factorySelected); o.put((uint8_t)b.payloadReady); o.put(b.rallyTile);
+        }
         o.put(b.charge); o.put(b.buildup); o.put((uint8_t)b.broken);
     }
     uint16_t nu = 0;
@@ -84,6 +88,7 @@ std::vector<uint8_t> saveGame(const Game& g) {
     for (auto& u : g.units) {
         if (!u.alive || u.isPlayer) continue;
         o.put(u.type); o.put(u.team); o.put(u.x); o.put(u.y); o.put(u.rotation); o.put(u.health); o.put(u.shield);
+        o.put(u.rallyTile);
         o.put(u.nstatus);
         for (int k = 0; k < u.nstatus; k++) { o.put(u.statuses[k].id); o.put(u.statuses[k].time); }
     }
@@ -99,7 +104,7 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
     In in{data};
     if (in.get<uint32_t>() != kMagic) return false;
     uint16_t version = in.get<uint16_t>();
-    if (version < 1 || version > 4) return false;
+    if (version < 1 || version > kVersion) return false;
     int16_t sector = in.get<int16_t>();
     int16_t savedBlocks = in.get<int16_t>();
     if (in.get<int16_t>() != ITEM_COUNT || savedBlocks <= 0) return false;
@@ -150,7 +155,7 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         int16_t block = (int16_t)mapId(in.get<int16_t>());
         uint8_t team = in.get<uint8_t>(), rot = in.get<uint8_t>();
         int tx = in.get<int16_t>(), ty = in.get<int16_t>();
-        if (block <= 0 || block >= BLOCK_COUNT || tx < 0 || ty < 0 || tx >= ng.width || ty >= ng.height) return false;
+        if (rot > 3 || block <= 0 || block >= BLOCK_COUNT || tx < 0 || ty < 0 || tx >= ng.width || ty >= ng.height) return false;
         int32_t idx = ng.addBuilding(block, tx, ty, team, rot & 3);
         Building& b = ng.builds[idx];
         b.rotation = rot;
@@ -192,6 +197,12 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
             if (ol >= 0 && ol < LIQUID_COUNT && oa > 0 && b.def().outputLiquid == ol) { b.outLiquid = ol; b.outAmount = std::min(oa, b.def().liquidCapacity); }
             b.heat = std::clamp(heat, 0.f, 1.f);
         }
+        if (version >= 5 && b.def().type == BType::UnitFactory) {
+            b.factorySelected = in.get<uint8_t>() != 0;
+            b.payloadReady = in.get<uint8_t>() != 0;
+            b.rallyTile = in.get<int32_t>();
+            if (b.rallyTile < -1 || b.rallyTile >= (int)n) return false;
+        }
         if (version >= 4) {
             b.charge = in.get<float>(); b.buildup = std::fmax(0.f, in.get<float>()); b.broken = in.get<uint8_t>() != 0;
         }
@@ -207,6 +218,11 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         if (type < 0 || type >= UNIT_COUNT) return false;
         int32_t u = ng.spawnUnit(type, team, x, y);
         if (u >= 0) { ng.units[u].rotation = r; ng.units[u].health = h; ng.units[u].shield = s; }
+        if (version >= 5) {
+            int32_t rally = in.get<int32_t>();
+            if (rally < -1 || rally >= (int)n) return false;
+            if (u >= 0) ng.units[u].rallyTile = rally;
+        }
         if (version >= 4) {
             uint8_t ns = in.get<uint8_t>();
             for (int k = 0; k < ns; k++) {

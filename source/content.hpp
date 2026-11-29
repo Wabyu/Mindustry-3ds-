@@ -18,7 +18,7 @@ enum class BType : uint8_t {
     Diode, Separator, Reactor,
     StackConveyor,
     PowerTurret, TractorBeam, PointDefense,          // lot 3 turrets
-    MendProjector, OverdriveProjector, ForceProjector
+    MendProjector, OverdriveProjector, ForceProjector, UnitFactory
 };
 
 // mindustry.type.Category order
@@ -101,6 +101,7 @@ struct BlockDef {
     float radius, shieldHealth, cooldownNormal, cooldownLiquid, cooldownBrokenBase, phaseRadiusBoost, phaseShieldBoost;
     float bulletDamage, force, scaledForce, beamDamage;
     int8_t floorStatus; float floorStatusDuration;  // Floor.status
+    int16_t factoryUnit, unitCapModifier;
     // variant: 1 armored (accept from belts/behind only), 2 no leak, 4 plain ItemBridge
 };
 

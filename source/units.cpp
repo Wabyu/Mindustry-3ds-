@@ -255,7 +255,38 @@ static bool groundBlocked(Game& g, float x, float y, float half) {
 static float buildX(const Building& b) { return b.tx * tilesize + (b.def().size % 2 == 0 ? tilesize / 2 : 0); }
 static float buildY(const Building& b) { return b.ty * tilesize + (b.def().size % 2 == 0 ? tilesize / 2 : 0); }
 
+void Game::planRally(Unit& u, int start) {
+    u.rallyPath.clear();
+    u.routedGoal = u.rallyTile;
+    u.routeRevision = groundRevision;
+    int goal = u.rallyTile;
+    if (start < 0 || goal < 0 || goal >= (int)tiles.size() ||
+        solid(goal % width, goal / width) || isDeep(goal % width, goal / width)) return;
+
+    // Four neighbours keep a unit from cutting across a wall corner.
+    rallyParents.assign(tiles.size(), -1);
+    rallyFrontier.clear();
+    rallyFrontier.push_back(start);
+    rallyParents[start] = start;
+    for (size_t i = 0; i < rallyFrontier.size() && rallyParents[goal] < 0; ++i) {
+        int current = rallyFrontier[i];
+        int x = current % width, y = current / width;
+        for (int dir = 0; dir < 4; ++dir) {
+            int nx = x + d8x[dir], ny = y + d8y[dir];
+            if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+            int next = ny * width + nx;
+            if (rallyParents[next] >= 0 || solid(nx, ny) || isDeep(nx, ny)) continue;
+            rallyParents[next] = current;
+            rallyFrontier.push_back(next);
+        }
+    }
+    if (rallyParents[goal] < 0) return;
+    for (int next = goal; next != start; next = rallyParents[next]) u.rallyPath.push_back(next);
+    u.rallyPath.push_back(start);
+}
+
 void Game::updateUnits(float delta) {
+    bool canPlanRally = true;  // bound the search work per tick on Old 3DS
     if (player < 0 || !units[player].alive) {
         player = -1;
         respawnTimer -= delta;
@@ -274,6 +305,7 @@ void Game::updateUnits(float delta) {
         updateStatuses(u, delta);
         if (!u.alive) continue;
         if (u.isPlayer) continue;  // moved by updatePlayer()
+        const uint8_t enemy = u.team == TeamSharded ? TeamCrux : TeamSharded;
         // --- targeting (AIController.findMainTarget / FlyingAI.findMainTarget)
         u.retarget -= delta;
         if (u.retarget <= 0) {
@@ -291,14 +323,13 @@ void Game::updateUnits(float delta) {
             u.targetUnit = best;
             if (best < 0) {
                 float bd = 1e30f; int bb = -1;
-                bool anywhere = false;
-                if (def.flying) {
+                if (def.flying && u.team == TeamCrux) {
                     // flare: targetFlags = {generator, null}
                     for (size_t k = 0; k < builds.size(); k++) {
                         Building& b = builds[k];
                         if (!b.alive || b.team != TeamSharded || b.def().type != BType::ConsumeGen) continue;
                         float dx = buildX(b) - u.x, dy = buildY(b) - u.y, d2 = dx * dx + dy * dy;
-                        if (d2 < bd) { bd = d2; bb = (int)k; anywhere = true; }
+                        if (d2 < bd) { bd = d2; bb = (int)k; }
                     }
                 }
                 if (bb < 0) {
@@ -310,7 +341,7 @@ void Game::updateUnits(float delta) {
                             int bi = buildIndexAt(x, y);
                             if (bi < 0) continue;
                             Building& b = builds[bi];
-                            if (b.team != TeamSharded) continue;
+                            if (b.team != enemy) continue;
                             float dx = buildX(b) - u.x, dy = buildY(b) - u.y, d2 = dx * dx + dy * dy;
                             float rb = r + b.def().size * tilesize / 2;
                             // turrets are prioritised (TargetPriority.turret)
@@ -318,7 +349,7 @@ void Game::updateUnits(float delta) {
                             if (d2 < rb * rb && d2 < bd) { bd = d2; bb = bi; }
                         }
                 }
-                if (bb < 0 || (def.flying && !anywhere && bb < 0)) {
+                if (u.team == TeamCrux && bb < 0) {
                     Building* c = closestCore(TeamSharded, u.x, u.y);
                     if (c && def.flying) bb = c->id;
                 }
@@ -326,13 +357,57 @@ void Game::updateUnits(float delta) {
             }
         }
         float tgx = 0, tgy = 0; bool hasTarget = false;
-        if (u.targetUnit >= 0 && units[u.targetUnit].alive) { tgx = units[u.targetUnit].x; tgy = units[u.targetUnit].y; hasTarget = true; }
-        else if (u.targetBuild >= 0 && builds[u.targetBuild].alive) { tgx = buildX(builds[u.targetBuild]); tgy = buildY(builds[u.targetBuild]); hasTarget = true; }
+        if (u.targetUnit >= 0 && units[u.targetUnit].alive && units[u.targetUnit].team == enemy) { tgx = units[u.targetUnit].x; tgy = units[u.targetUnit].y; hasTarget = true; }
+        else if (u.targetBuild >= 0 && builds[u.targetBuild].alive && builds[u.targetBuild].team == enemy) { tgx = buildX(builds[u.targetBuild]); tgy = buildY(builds[u.targetBuild]); hasTarget = true; }
         else { u.targetUnit = u.targetBuild = -1; }
 
         // --- movement
         float mx = 0, my = 0;
-        if (def.flying) {
+        if (u.team == TeamSharded) {
+            // Defend the deployment point until the factory gives a rally position.
+            if (u.rallyTile >= 0) {
+                int tx = std::lround(u.x / tilesize), ty = std::lround(u.y / tilesize);
+                Tile* floor = tile(tx, ty);
+                if (!def.flying && canPlanRally &&
+                    (u.routedGoal != u.rallyTile || (u.rallyPath.empty() && u.routeRevision != groundRevision))) {
+                    planRally(u, floor ? ty * width + tx : -1);
+                    canPlanRally = false;
+                }
+                int waypoint = -1;
+                if (def.flying) waypoint = u.rallyTile;
+                else if (u.routedGoal == u.rallyTile && !u.rallyPath.empty()) waypoint = u.rallyPath.back();
+                if (waypoint >= 0) {
+                    float wx = (waypoint % width) * tilesize, wy = (waypoint / width) * tilesize;
+                    float dx = wx - u.x, dy = wy - u.y;
+                    float distance = std::hypot(dx, dy);
+                    float speed = def.speed * u.speedMul;
+                    if (!def.flying && floor) speed *= kBlocks[floor->floor].speedMultiplier;
+                    float step = std::min(distance, speed * delta);
+                    if (distance > 0.f) { mx = dx / distance; my = dy / distance; }
+                    bool arrived = step >= distance;
+                    float nx = arrived ? wx : u.x + mx * step;
+                    float ny = arrived ? wy : u.y + my * step;
+                    if (def.flying || !groundBlocked(*this, nx, ny, def.hitSize * 0.33f)) {
+                        u.x = nx; u.y = ny;
+                        if (!def.flying) u.walkTime += step;
+                        if (arrived) {
+                            if (!def.flying) u.rallyPath.pop_back();
+                            if (waypoint == u.rallyTile) {
+                                u.rallyTile = -1;
+                                u.routedGoal = -1;
+                            }
+                        }
+                    } else if (u.routeRevision != groundRevision) {
+                        // A building crossed the path after the order was issued.
+                        u.routedGoal = -1;
+                        u.rallyPath.clear();
+                    }
+                }
+            } else if (u.routedGoal >= 0) {
+                u.routedGoal = -1;
+                u.rallyPath.clear();
+            }
+        } else if (def.flying) {
             // FlyingAI.moveTo(target, range * 0.8)
             float gx = tgx, gy = tgy;
             if (!hasTarget) { Building* c = closestCore(TeamSharded, u.x, u.y); if (c) { gx = buildX(*c); gy = buildY(*c); hasTarget = true; tgx = gx; tgy = gy; } }
@@ -428,13 +503,20 @@ void Game::updateUnits(float delta) {
         for (size_t j = i + 1; j < units.size(); j++) {
             Unit& b = units[j];
             if (!b.alive || a.def().flying != b.def().flying) continue;
+            bool alliedGround = a.team == TeamSharded && b.team == TeamSharded && !a.def().flying;
+            bool movingA = alliedGround && a.rallyTile >= 0;
+            bool movingB = alliedGround && b.rallyTile >= 0;
+            if (movingA && movingB) continue;  // do not push a squad sideways out of a narrow passage
             float dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy;
+            if (alliedGround && !movingA && !movingB && d2 <= 0.0001f) {
+                dx = 0.02f; d2 = dx * dx;  // allow units that arrived at the same point to spread
+            }
             float r = (a.def().hitSize + b.def().hitSize) * 0.5f;
             if (d2 < r * r && d2 > 0.0001f) {
                 float d = std::sqrt(d2), push = (r - d) * 0.25f;
                 float px = dx / d * push, py = dy / d * push;
-                if (!a.isPlayer && (a.def().flying || !groundBlocked(*this, a.x - px, a.y - py, a.def().hitSize * 0.33f))) { a.x -= px; a.y -= py; }
-                if (!b.isPlayer && (b.def().flying || !groundBlocked(*this, b.x + px, b.y + py, b.def().hitSize * 0.33f))) { b.x += px; b.y += py; }
+                if (!movingA && !a.isPlayer && (a.def().flying || !groundBlocked(*this, a.x - px, a.y - py, a.def().hitSize * 0.33f))) { a.x -= px; a.y -= py; }
+                if (!movingB && !b.isPlayer && (b.def().flying || !groundBlocked(*this, b.x + px, b.y + py, b.def().hitSize * 0.33f))) { b.x += px; b.y += py; }
             }
         }
     }
@@ -516,6 +598,7 @@ void Game::updateBuilder(Unit& u, float delta) {
         if (bi < 0 || builds[bi].team != u.team) { plans.erase(plans.begin() + pi); return; }
         Building& b = builds[bi];
         if (!b.constructing) {
+            if (!b.def().solid) ++groundRevision;
             b.constructing = true; b.deconstructing = true; b.buildProgress = 1.f;
             b.constructBlock = b.block;
             for (int i = 0; i < 4; i++) { b.accumulator[i] = 0; b.totalAcc[i] = 0; }
@@ -543,6 +626,7 @@ void Game::updateBuilder(Unit& u, float delta) {
         if (!validPlace(p.block, p.tx, p.ty, p.rotation, u.team)) { plans.erase(plans.begin() + pi); return; }
         bi = addBuilding(p.block, p.tx, p.ty, u.team, p.rotation);
         Building& nb = builds[bi];
+        if (!nb.def().solid) ++groundRevision;
         nb.constructing = true; nb.buildProgress = 0; nb.constructBlock = p.block;
         nb.health = 10;
         powerGraphsDirty = true;
@@ -582,6 +666,7 @@ void Game::updateBuilder(Unit& u, float delta) {
     b.health = std::fmax(b.health, d.health * b.buildProgress);
     if (b.buildProgress >= 1.f) {
         b.constructing = false;
+        if (!d.solid) ++groundRevision;
         b.health = d.health;
         plans.erase(plans.begin() + pi);
         refreshAround(bi);

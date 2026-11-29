@@ -105,6 +105,11 @@ static const UiString kUi[] = {
     {"st.unpowered", "Not connected to power", "Non relié au réseau"},
     {"st.lowpower", "Insufficient power", "Courant insuffisant"},
     {"st.missing", "Missing", "Manque"},
+    {"st.noplan", "Select a unit (A)", "Choisir une unité (A)"},
+    {"st.deploy", "Waiting for exit / unit cap", "Sortie ou limite d'unités"},
+    {"cfg.factory", "Tap plan • A on tile: rally • B: done", "Toucher le plan • A sur case : ralliement • B : fin"},
+    {"cfg.group", "Also command squad", "Commander le groupe"},
+    {"cfg.rally", "Rally point set", "Point de ralliement fixé"},
     {"st.outputfull", "Output full", "Sortie pleine"},
     {"st.noore", "No ore under the drill", "Aucun minerai dessous"},
     {"st.noammo", "No ammo", "Sans munitions"},
@@ -221,6 +226,7 @@ void App::startSector(int s, bool resume) {
     Building* c = game.core(TeamSharded);
     if (c) { camX = c->tx * tilesize; camY = c->ty * tilesize; }
     screen = Screen::Game;
+    configuring = -1;
     autosaveTimer = 0;
     toast = lang.ui("help"); toastTime = 420;
 }
@@ -390,7 +396,7 @@ void App::updateGame(const Input& in, float delta) {
     Building* under = game.buildAt(cx, cy);
     bool configurable = under && under->team == TeamSharded && !under->constructing &&
                         (under->def().type == BType::PowerNode || under->def().type == BType::Bridge || under->def().type == BType::Sorter ||
-                         under->def().type == BType::Unloader || under->def().type == BType::LiquidBridge);
+                         under->def().type == BType::UnitFactory || under->def().type == BType::Unloader || under->def().type == BType::LiquidBridge);
     // A: configure / place (held: drag lines), B: cancel or remove, Y: mine
     if ((in.down & KA) && mode == Mode::Build && (conf || configurable)) {
         configureTap(under);
@@ -448,7 +454,28 @@ void App::dragStep(int x, int y) {
 void App::configureTap(Building* target) {
     Building* conf = configuring >= 0 ? &game.builds[configuring] : nullptr;
     if (!conf) {
+        commandDeployed = false;
         if (target) configuring = target->id;
+        return;
+    }
+    if (conf->def().type == BType::UnitFactory) {
+        if (target == conf) {
+            conf->rallyTile = -1;
+        } else if (game.tile(cursorTX, cursorTY) && (kUnits[conf->def().factoryUnit].flying ||
+                   (!game.solid(cursorTX, cursorTY) && !game.isDeep(cursorTX, cursorTY)))) {
+            conf->rallyTile = cursorTY * game.width + cursorTX;
+            toast = lang.ui("cfg.rally"); toastTime = 90;
+        } else {
+            toast = lang.ui("invalid"); toastTime = 60;
+            return;
+        }
+        if (commandDeployed) {
+            for (Unit& u : game.units) {
+                if (u.alive && !u.isPlayer && u.team == conf->team && u.type == conf->def().factoryUnit)
+                    u.rallyTile = conf->rallyTile;
+            }
+        }
+        configuring = -1;
         return;
     }
     if (!target) { configuring = -1; return; }
@@ -468,7 +495,8 @@ void App::configureTap(Building* target) {
     // tapping anything else selects it (if configurable) or closes the configuration
     bool configurable = target->team == TeamSharded && (target->def().type == BType::PowerNode ||
                         target->def().type == BType::Bridge || target->def().type == BType::Sorter ||
-                        target->def().type == BType::Unloader || target->def().type == BType::LiquidBridge);
+                        target->def().type == BType::UnitFactory || target->def().type == BType::Unloader || target->def().type == BType::LiquidBridge);
+    commandDeployed = false;
     configuring = (configurable && target != conf) ? target->id : -1;
 }
 
@@ -504,7 +532,19 @@ void App::touchUi(int x, int y) {
         int w = (320 - 2 * margin) / (int)cats.size();
         int i = std::min((int)cats.size() - 1, (x - margin) / w);
         category = cats[i];
+        configuring = -1;
         mode = Mode::Build;
+        return;
+    }
+    if (configuring >= 0 && game.builds[configuring].def().type == BType::UnitFactory &&
+        y >= kGridY && y < kGridY + 2 * kCellH) {
+        Building& b = game.builds[configuring];
+        if (x >= 3 && x < 157 && y < kGridY + kCellH - 3) {
+            b.factorySelected = !b.factorySelected;
+            b.progress = 0;
+        } else if (x >= 161 && x < 317 && y < kGridY + kCellH - 3) {
+            commandDeployed = !commandDeployed;
+        }
         return;
     }
     if (configuring >= 0 && game.builds[configuring].alive &&
@@ -584,6 +624,16 @@ int App::envMargin() const {
 // Draws a block the way its upstream draw() layers it. `b` is null for ghosts (plans, cursor).
 void App::drawBlock(int block, float sx, float sy, int rot, const Building* b, uint32_t tint, float blend, int tx, int ty) {
     const BlockDef& d = kBlocks[block];
+    if (d.type == BType::UnitFactory) {
+        gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
+        gfx::sprite(d.sprRot, sx, sy, rot * 90.f, 1, 1, tint, blend);
+        if (b && (b->payloadReady || b->progress > 0.f)) {
+            float alpha = b->payloadReady ? 1.f : b->progress / d.craftTime;
+            gfx::sprite(kUnits[d.factoryUnit].spr, sx, sy, rot * 90.f - 90.f, 1, 1, withAlpha(tint, alpha), blend);
+        }
+        gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, tint, blend);
+        return;
+    }
     if (d.type == BType::Reactor) {
         // NuclearReactor.draw: region, top tinted with the coolant (alpha = fill), lights (alpha = heat, red)
         gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
@@ -789,6 +839,8 @@ void App::drawInspect(const Building& b) {
                  : st.status == Status::Constructing ? kAccent : kRed;
     const char* key = nullptr;
     switch (st.reason) {
+        case Reason::NoPlan: key = "st.noplan"; break;
+        case Reason::AwaitDeployment: key = "st.deploy"; break;
         case Reason::NoFuel: key = "st.nofuel"; break;
         case Reason::NoPower: key = "st.nopower"; break;
         case Reason::Unpowered: key = "st.unpowered"; break;
@@ -819,7 +871,16 @@ void App::drawInspect(const Building& b) {
     // detail line: contents, recipe or network balance
     std::string detail;
     const GraphStats* gs = (b.graph >= 0 && b.graph < (int)game.graphStats.size()) ? &game.graphStats[b.graph] : nullptr;
-    if (configuring == b.id) {
+    if (d.type == BType::UnitFactory) {
+        if (configuring == b.id) detail = lang.ui("cfg.factory");
+        else {
+            const char* name = kUnits[d.factoryUnit].name;
+            detail = lang.get(std::string("unit.") + name + ".name", name) + "  " +
+                     std::to_string(b.payloadReady ? 100 : (int)(100 * b.progress / d.craftTime)) + "%";
+            for (int i = 0; i < d.nconsumes; i++)
+                detail += "   " + std::to_string(d.consumes[i].amount) + " " + lang.itemName(d.consumes[i].item);
+        }
+    } else if (configuring == b.id) {
         detail = lang.ui(d.type == BType::PowerNode ? "cfg.node" : (d.type == BType::Bridge || d.type == BType::LiquidBridge) ? "cfg.bridge" : "cfg.sorter");
         if (d.type == BType::Sorter || d.type == BType::Unloader)
             detail = (b.sortItem >= 0 ? lang.itemName(b.sortItem) : lang.ui("none")) + "   " + detail;
@@ -1228,7 +1289,12 @@ void App::drawWorld() {
         if (sel && sel->team == TeamSharded) {
             const BlockDef& d = sel->def();
             float ox, oy; centre(*sel, ox, oy);
-            if (d.type == BType::PowerNode) {
+            if (d.type == BType::UnitFactory && sel->rallyTile >= 0) {
+                float rx, ry;
+                worldToScreen(*this, (sel->rallyTile % g.width) * tilesize, (sel->rallyTile / g.width) * tilesize, rx, ry);
+                gfx::line(ox, oy, rx, ry, 1, 0xffd37f90);
+                gfx::rectLine(rx - 4, ry - 4, 8, 8, 1.5f, kAccent);
+            } else if (d.type == BType::PowerNode) {
                 circle(ox, oy, d.laserRange * tilesize * kZoom + d.size * tilesize, configuring >= 0 ? kAccent : 0xffd37f80);
                 if (configuring >= 0)
                     for (auto& o : g.builds)
@@ -1422,6 +1488,19 @@ void App::drawBottom() {
     }
     bool itemGrid = configuring >= 0 && g.builds[configuring].alive &&
                     (g.builds[configuring].def().type == BType::Sorter || g.builds[configuring].def().type == BType::Unloader);
+    bool factoryGrid = configuring >= 0 && g.builds[configuring].alive &&
+                       g.builds[configuring].def().type == BType::UnitFactory;
+    if (factoryGrid) {
+        const Building& b = g.builds[configuring];
+        const UnitDef& unit = kUnits[b.def().factoryUnit];
+        gfx::rect(3, kGridY, 154, kCellH - 3, kPanelLight);
+        if (b.factorySelected) gfx::rectLine(3, kGridY, 154, kCellH - 3, 2, kAccent);
+        gfx::rect(161, kGridY, 156, kCellH - 3, kPanelLight);
+        if (commandDeployed) gfx::rectLine(161, kGridY, 156, kCellH - 3, 2, kAccent);
+        gfx::text(239, kGridY + 10, 0.43f, 0xffffffff, lang.ui("cfg.group").c_str(), 1);
+        gfx::sprite(unit.spr, 25, kGridY + (kCellH - 3) / 2.f);
+        gfx::text(49, kGridY + 9, 0.5f, 0xffffffff, lang.get(std::string("unit.") + unit.name + ".name", unit.name).c_str());
+    }
     if (itemGrid) {
         // ItemSelection: 8 x 2 grid of item icons, the selected one framed in accent
         int sel = g.builds[configuring].sortItem;
@@ -1434,7 +1513,7 @@ void App::drawBottom() {
     }
     // block grid: 32x32 composite icons at 1:1
     int selIndex = std::clamp(selected[category], 0, std::max(0, (int)list.size() - 1));
-    for (int slot = 0; slot < PalettePage::capacity && !itemGrid; ++slot) {
+    for (int slot = 0; slot < PalettePage::capacity && !itemGrid && !factoryGrid; ++slot) {
         int i = page.first() + slot;
         if (i >= (int)list.size()) break;
         float x = (slot % kCols) * kCellW + 3, y = kGridY + (slot / kCols) * kCellH;

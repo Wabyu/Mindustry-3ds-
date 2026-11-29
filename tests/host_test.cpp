@@ -1129,7 +1129,114 @@ static void testLot3Fires() {
     CHECK(loadGame(h, bytes) && h.fires.size() == g.fires.size(), "format 4: %d fires restored", (int)h.fires.size());
 }
 
+static void testUnitFactories() {
+    Game g; emptyMap(g, 32, 32); g.spawnPlayer = false;
+    g.addBuilding(B_core_shard, 18, 18, TeamSharded, 0);
+    int id = g.addBuilding(B_ground_factory, 10, 10, TeamSharded, 1);
+    Building& factory = g.builds[id];
+    Building source; source.team = TeamSharded;
+    CHECK(!g.acceptItem(factory, source, I_lead), "unconfigured factory declines input");
+    factory.factorySelected = true;
+    factory.rallyTile = 16 * g.width + 10;
+    CHECK(g.acceptItem(factory, source, I_lead) && !g.acceptItem(factory, source, I_coal), "factory filters the selected recipe");
+    factory.items.add(I_lead, 20); factory.items.add(I_silicon, 10);
+    CHECK(!g.acceptItem(factory, source, I_lead), "factory stores at most two batches per ingredient");
+    g.updateBuilding(id, 900);
+    CHECK(factory.progress == 0 && g.units.empty(), "no factory progress without power");
+    factory.powerStatus = 0.5f;
+    g.updateBuilding(id, 900);
+    CHECK(std::fabs(factory.progress - 450) < 0.01f && g.units.empty(), "half power advances the unit plan at half speed");
+    Game restored;
+    CHECK(loadGame(restored, saveGame(g)), "mid-production factory save loads");
+    Building& loaded = *restored.buildAt(10, 10);
+    CHECK(loaded.factorySelected && loaded.rallyTile == factory.rallyTile && loaded.progress == 450, "plan, progress and rally tile survive reload");
+    loaded.powerStatus = 1;
+    restored.addBuilding(B_copper_wall, 10, 12, TeamSharded, 0);
+    restored.updateBuilding(loaded.id, 450);
+    CHECK(loaded.payloadReady && restored.units.empty() && loaded.items.amount[I_silicon] == 0, "solid exit retains the finished, paid Dagger");
+    Game again;
+    CHECK(loadGame(again, saveGame(restored)), "blocked payload reloads");
+    Building& ready = *again.buildAt(10, 10);
+    again.removeBuilding(again.buildAt(10, 12)->id, false);
+    again.updateBuilding(ready.id, 31);
+    CHECK(!ready.payloadReady && again.units.size() == 1 && again.units[0].type == U_dagger &&
+          again.units[0].rallyTile == loaded.rallyTile && again.units[0].y == 12 * tilesize,
+          "exactly one Dagger exits the rotated factory and inherits rally order");
+    again.spawnPlayer = false;
+    for (int i = 0; i < 100; i++) again.updateUnits(1);
+    CHECK(again.units[0].y > 15 * tilesize && again.units[0].targetBuild < 0 && again.bullets.empty(), "ally follows rally and holds fire around friendly buildings");
+    int foe = again.spawnUnit(U_dagger, TeamCrux, 10 * tilesize, 18 * tilesize);
+    again.units[0].retarget = 0;
+    again.updateUnits(1);
+    CHECK(again.units[0].targetUnit == foe, "deployed Dagger targets an enemy");
+    int ai = g.addBuilding(B_air_factory, 4, 4, TeamSharded, 2);
+    Building& air = g.builds[ai];
+    air.factorySelected = true; air.items.add(I_silicon, 15); air.powerStatus = 1;
+    for (int i = 0; i < 8; ++i) g.spawnUnit(U_flare, TeamSharded, 4, 4);
+    g.updateBuilding(ai, 900);
+    CHECK(air.payloadReady && g.units.size() == 8, "Shard unit cap holds ninth Flare");
+    g.units[0].alive = false;
+    g.updateBuilding(ai, 31);
+    CHECK(!air.payloadReady && g.units[0].alive && g.units[0].type == U_flare && g.units[0].x == 2 * tilesize, "Flare deploys when a slot becomes available");
+}
+
+static void testGroundRallyPath() {
+    Game game; emptyMap(game, 24, 16); game.spawnPlayer = false;
+    for (int y = 0; y < game.height; ++y) {
+        if (y == 3) continue;
+        if (y < 3) game.tile(10, y)->floor = B_deep_water;
+        else game.addBuilding(B_copper_wall, 10, y, TeamSharded, 0);
+    }
+    int unit = game.spawnUnit(U_dagger, TeamSharded, 6 * tilesize, 10 * tilesize);
+    int destination = 10 * game.width + 14;
+    game.units[unit].rallyTile = destination;
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 14 * tilesize,
+          "ground rally detours through the only gap in a wall and deep water barrier");
+
+    int gate = game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    int returnTile = 10 * game.width + 6;
+    game.units[unit].rallyTile = returnTile;
+    for (int i = 0; i < 60; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].x == 14 * tilesize && game.units[unit].rallyTile == returnTile,
+          "blocked rally waits and retains the order");
+    game.removeBuilding(gate, false);
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 6 * tilesize,
+          "ground rally resumes after the barrier is removed");
+
+    game.units[unit].rallyTile = destination;
+    game.updateUnits(1);
+    gate = game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    for (int i = 0; i < 250; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == destination && game.units[unit].x < 10 * tilesize,
+          "a new wall invalidates an active rally path");
+    game.removeBuilding(gate, false);
+    for (int i = 0; i < 500; ++i) game.updateUnits(1);
+    CHECK(game.units[unit].rallyTile == -1 && game.units[unit].x == 14 * tilesize,
+          "the route recovers after a wall was built during travel");
+
+    game.addBuilding(B_copper_wall, 10, 3, TeamSharded, 0);
+    int flyer = game.spawnUnit(U_flare, TeamSharded, 6 * tilesize, 10 * tilesize);
+    game.units[flyer].rallyTile = destination;
+    for (int i = 0; i < 70; ++i) game.updateUnits(1);
+    CHECK(game.units[flyer].rallyTile == -1 && game.units[flyer].y == 10 * tilesize,
+          "air rally flies directly over the wall");
+    game.removeBuilding(game.buildAt(10, 3)->id, false);
+    game.units[unit].alive = false;
+    for (int y = 8; y < 12; ++y) for (int x = 5; x < 7; ++x) {
+        int ally = game.spawnUnit(U_dagger, TeamSharded, x * tilesize, y * tilesize);
+        game.units[ally].rallyTile = destination;
+    }
+    for (int i = 0; i < 900; ++i) game.updateUnits(1);
+    CHECK(std::all_of(game.units.begin(), game.units.end(), [](const Unit& ally) { return ally.rallyTile == -1; }),
+          "an eight-unit squad crosses a one-tile gap without getting wedged");
+
+}
+
 int main(int argc, char** argv) {
+    testGroundRallyPath();
+    testUnitFactories();
     if (argc > 1) romfs = argv[1];
     testDrillToCore();
     testConveyorThroughput();

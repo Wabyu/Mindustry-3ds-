@@ -28,6 +28,10 @@ Planche : `docs/captures/interfaces_da.png` (rendu PC avec le vrai atlas, pas un
 
 Planche : `docs/captures/interfaces_da_hud.png`.
 
+## Base de données (étape 3)
+Menu pause → « Base de données » (`DatabaseDialog`). L'écran du bas porte les onglets Blocs / Objets / Unités (`content.*.name`) et une grille de 8 × 4 icônes avec défilement. L/R changent d'onglet, la croix ou le tactile choisissent, B revient. L'écran du haut affiche la fiche (`ContentInfoDialog`) : icône et nom en or, ligne or, description officielle (`*.description`), puis les caractéristiques regroupées comme dans Mindustry : Caractéristiques, Énergie, Liquides, Fabrication, Fonction. Libellés et unités viennent des bundles (`stat.*`, `category.*`, `unit.*`).
+
+Planche : `docs/captures/base_de_donnees.png`.
+
 ## Suite
-- Base de données des blocs (`database`) dans la DA Mindustry.
 - Minimap tactile.

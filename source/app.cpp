@@ -299,6 +299,7 @@ void App::frameInner(const Input& in, float delta) {
         case Screen::Menu: updateMenu(in); break;
         case Screen::Game: updateGame(in, delta); break;
         case Screen::Pause: updatePause(in); break;
+        case Screen::Database: updateDatabase(in); break;
         case Screen::End:
             if (in.down & (KA | KB | KStart) || in.touchStart) { screen = Screen::Menu; loadCampaign(); }
             break;
@@ -342,16 +343,208 @@ void App::updatePause(const Input& in) {
         writeFileAtomic(dataPath("autosave.bin"), {autosaveMinutes});
         return;
     }
-    if (in.down & KDown) pauseIndex = (pauseIndex + 1) % 3;
-    if (in.down & KUp) pauseIndex = (pauseIndex + 2) % 3;
+    if (in.down & KDown) pauseIndex = (pauseIndex + 1) % 4;
+    if (in.down & KUp) pauseIndex = (pauseIndex + 3) % 4;
     int choice = -1;
     if (in.down & KA) choice = pauseIndex;
     if (in.down & (KB | KStart)) choice = 0;
     if (in.touchStart && in.touchX >= 30 && in.touchX < 290)
-        for (int i = 0; i < 3; i++) if (in.touchY >= 70 + i * 44 && in.touchY < 108 + i * 44) choice = i;
+        for (int i = 0; i < 4; i++) if (in.touchY >= 74 + i * 34 && in.touchY < 104 + i * 34) choice = i;
     if (choice == 0) screen = Screen::Game;
-    if (choice == 1) { saveCurrent(); screen = Screen::Menu; loadCampaign(); }
-    if (choice == 2) { screen = Screen::Menu; loadCampaign(); }
+    if (choice == 1) { screen = Screen::Database; dbIndex = 0; dbScroll = 0; }
+    if (choice == 2) { saveCurrent(); screen = Screen::Menu; loadCampaign(); }
+    if (choice == 3) { screen = Screen::Menu; loadCampaign(); }
+}
+
+// ---------------------------------------------------------------- database
+// DatabaseDialog: one grid per content type; ContentInfoDialog on the top screen
+static const int kDbCols = 8, kDbCell = 38, kDbGridY = 52, kDbRows = 4;
+
+std::vector<int> App::dbEntries(int tab) const {
+    std::vector<int> out;
+    if (tab == 0) {
+        for (int c = 0; c < CAT_COUNT; c++)
+            for (int b : blocksIn(c)) out.push_back(b);
+    } else if (tab == 1) {
+        for (int i = 0; i < ITEM_COUNT; i++) out.push_back(i);
+    } else {
+        for (int i = 0; i < UNIT_COUNT; i++) out.push_back(i);
+    }
+    return out;
+}
+
+void App::updateDatabase(const Input& in) {
+    auto list = dbEntries(dbTab);
+    int n = (int)list.size();
+    if (in.down & (KB | KStart)) { screen = Screen::Pause; return; }
+    if (in.down & (KL | KR)) { dbTab = (dbTab + ((in.down & KR) ? 1 : 2)) % 3; dbIndex = 0; dbScroll = 0; return; }
+    if (in.down & KRight) dbIndex = std::min(n - 1, dbIndex + 1);
+    if (in.down & KLeft) dbIndex = std::max(0, dbIndex - 1);
+    if (in.down & KDown) dbIndex = std::min(n - 1, dbIndex + kDbCols);
+    if (in.down & KUp) dbIndex = std::max(0, dbIndex - kDbCols);
+    if (in.touchStart) {
+        int x = in.touchX, y = in.touchY;
+        if (y >= 22 && y < 46) { dbTab = std::clamp(x * 3 / 320, 0, 2); dbIndex = 0; dbScroll = 0; return; }
+        if (y >= 212) { if (x < 160) dbScroll = std::max(0, dbScroll - 1); else dbScroll++; }
+        else if (y >= kDbGridY && y < kDbGridY + kDbRows * kDbCell) {
+            int i = (dbScroll + (y - kDbGridY) / kDbCell) * kDbCols + x / 40;
+            if (i < n) dbIndex = i;
+        }
+    }
+    int rows = (n + kDbCols - 1) / kDbCols;
+    int row = dbIndex / kDbCols;
+    if (row < dbScroll) dbScroll = row;
+    if (row >= dbScroll + kDbRows) dbScroll = row - kDbRows + 1;
+    dbScroll = std::clamp(dbScroll, 0, std::max(0, rows - kDbRows));
+}
+
+void App::drawDatabaseBottom() {
+    gfx::begin(gfx::Bottom, 0x000000ff);
+    panelHeader(lang.get("database", "Database"), 0);
+    const char* tabs[3] = {"content.block.name", "content.item.name", "content.unit.name"};
+    const char* fall[3] = {"Blocks", "Items", "Units"};
+    for (int i = 0; i < 3; i++) {
+        float x = i * 320 / 3.f;
+        if (i == dbTab) gfx::nine(NINE_FLAT_DOWN_BASE, x + 2, 30, 320 / 3.f - 4, 20);
+        gfx::text(x + 160 / 3.f, 32, 0.42f, i == dbTab ? kAccent : 0xffffffff, lang.get(tabs[i], fall[i]).c_str(), 1);
+    }
+    auto list = dbEntries(dbTab);
+    for (int r = 0; r < kDbRows; r++)
+        for (int c = 0; c < kDbCols; c++) {
+            int i = (dbScroll + r) * kDbCols + c;
+            if (i >= (int)list.size()) break;
+            float x = c * 40 + 1, y = kDbGridY + r * kDbCell;
+            if (i == dbIndex) gfx::nine(NINE_BUTTON_SELECT, x, y, 38, kDbCell - 2);
+            int e = list[i];
+            if (dbTab == 0) { if (kBlocks[e].sprIcon >= 0) gfx::sprite(kBlocks[e].sprIcon, x + 19, y + 18); }
+            else if (dbTab == 1) gfx::sprite(kItems[e].spr, x + 19, y + 18, 0, 1.5f, 1.5f);
+            else gfx::sprite(kUnits[e].spr, x + 19, y + 18, 0, std::fmin(1.f, 30.f / std::fmax(1, gfx::spriteW(kUnits[e].spr))),
+                             std::fmin(1.f, 30.f / std::fmax(1, gfx::spriteW(kUnits[e].spr))));
+        }
+    int rows = ((int)list.size() + kDbCols - 1) / kDbCols;
+    char buf[48];
+    gfx::rect(0, 211, 320, 2, 0x454545ff);
+    gfx::text(40, 217, 0.45f, dbScroll > 0 ? 0xffffffff : 0x707070ff, "<", 1);
+    std::snprintf(buf, sizeof buf, "%d / %d", std::min(rows, dbScroll + kDbRows), rows);
+    gfx::text(160, 218, 0.4f, kGray, buf, 1);
+    gfx::text(280, 217, 0.45f, dbScroll + kDbRows < rows ? 0xffffffff : 0x707070ff, ">", 1);
+    gfx::text(316, 4, 0.38f, kGray, ("B : " + lang.get("back", "Back")).c_str(), 2);
+}
+
+// word wrap for the description (Label.setWrap)
+static std::vector<std::string> wrapText(const std::string& s, float scale, float width) {
+    std::vector<std::string> lines;
+    std::string line, word;
+    auto flush = [&]() {
+        if (word.empty()) return;
+        std::string t = line.empty() ? word : line + " " + word;
+        if (gfx::textWidth(t.c_str(), scale) > width && !line.empty()) { lines.push_back(line); line = word; }
+        else line = t;
+        word.clear();
+    };
+    for (char ch : s) {
+        if (ch == ' ') flush();
+        else if (ch == '\n') { flush(); lines.push_back(line); line.clear(); }
+        else word += ch;
+    }
+    flush();
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+void App::drawDatabaseTop() {
+    gfx::begin(gfx::Top, 0x000000ff);
+    auto list = dbEntries(dbTab);
+    if (list.empty()) return;
+    int e = list[std::clamp(dbIndex, 0, (int)list.size() - 1)];
+    std::string name, desc, kind = dbTab == 0 ? "block." : dbTab == 1 ? "item." : "unit.";
+    const char* raw = dbTab == 0 ? kBlocks[e].name : dbTab == 1 ? kItems[e].name : kUnits[e].name;
+    name = lang.get(kind + raw + ".name", raw);
+    desc = lang.get(kind + raw + ".description", "");
+    // ContentInfoDialog: icon + name, accent rule, description, then the stats by category
+    int icon = dbTab == 0 ? kBlocks[e].sprIcon : dbTab == 1 ? kItems[e].spr : kUnits[e].spr;
+    float isc = dbTab == 1 ? 2.f : std::fmin(1.f, 40.f / std::fmax(1, gfx::spriteW(icon)));
+    gfx::sprite(icon, 26, 26, 0, isc, isc);
+    gfx::text(54, 10, 0.62f, kAccent, name.c_str());
+    gfx::rect(6, 48, 388, 2, kAccent);
+    float y = 54;
+    for (auto& l : wrapText(desc, 0.38f, 384)) { if (y > 104) break; gfx::text(8, y, 0.38f, kGray, l.c_str()); y += 11; }
+    y += 4;
+    float col = 8;
+    auto header = [&](const char* key, const char* fb) {
+        if (y > 222) { if (col > 8) return; col = 204; y = 112; }
+        gfx::text(col, y, 0.42f, kAccent, lang.get(std::string("category.") + key, fb).c_str()); y += 14;
+    };
+    auto stat = [&](const char* key, const char* fb, const std::string& v) {
+        if (y > 226) { if (col > 8) return; col = 204; y = 112; }
+        std::string l = lang.get(std::string("stat.") + key, fb);
+        gfx::text(col + 6, y, 0.36f, 0xc0c0c0ff, (l + " :").c_str());
+        gfx::text(col + 8 + gfx::textWidth((l + " : ").c_str(), 0.36f), y, 0.36f, 0xffffffff, v.c_str());
+        y += 11;
+    };
+    auto fmt = [](float v, const char* unit) { char t[48]; std::snprintf(t, sizeof t, v == (int)v ? "%.0f %s" : "%.2g %s", v, unit); return std::string(t); };
+    auto itemsOf = [&](const Stack* st, int n) {
+        std::string r;
+        for (int i = 0; i < n; i++) r += (i ? ", " : "") + std::to_string(st[i].amount) + " " + lang.itemName(st[i].item);
+        return r;
+    };
+    std::string sec = lang.get("unit.seconds", "s"), per = lang.get("unit.persecond", "/s"), blocks = lang.get("unit.blocks", "blocks");
+    if (dbTab == 0) {
+        const BlockDef& d = kBlocks[e];
+        header("general", "General");
+        stat("health", "Health", fmt(d.health, ""));
+        stat("size", "Size", std::to_string(d.size) + "x" + std::to_string(d.size));
+        stat("buildtime", "Build time", fmt(std::round(d.buildCost / 60.f * 10) / 10, sec.c_str()));
+        if (d.nreq) stat("buildcost", "Build cost", itemsOf(d.req, d.nreq));
+        if (d.powerUse > 0 || d.powerProduction > 0 || d.powerBuffer > 0) {
+            header("power", "Power");
+            if (d.powerUse > 0) stat("poweruse", "Power use", fmt(d.powerUse * 60, lang.get("unit.powersecond", "power/s").c_str()));
+            if (d.powerProduction > 0) stat("basepowergeneration", "Power", fmt(d.powerProduction * 60, lang.get("unit.powersecond", "power/s").c_str()));
+            if (d.powerBuffer > 0) stat("powercapacity", "Capacity", fmt(d.powerBuffer, ""));
+        }
+        if (d.hasLiquids) {
+            header("liquids", "Liquids");
+            stat("liquidcapacity", "Liquid capacity", fmt(d.liquidCapacity, ""));
+            if (d.consumeLiquid >= 0) stat("input", "Input", lang.get(std::string("liquid.") + kLiquids[d.consumeLiquid].name + ".name", kLiquids[d.consumeLiquid].name) +
+                                         " " + fmt(d.consumeLiquidAmount * 60, per.c_str()));
+            if (d.outputLiquid >= 0) stat("output", "Output", lang.get(std::string("liquid.") + kLiquids[d.outputLiquid].name + ".name", kLiquids[d.outputLiquid].name) +
+                                          " " + fmt(d.outputLiquidAmount * 60, per.c_str()));
+        }
+        if (d.nconsumes || d.output.item >= 0) {
+            header("crafting", "Crafting");
+            if (d.nconsumes) stat("input", "Input", itemsOf(d.consumes, d.nconsumes));
+            if (d.output.item >= 0) stat("output", "Output", std::to_string(d.output.amount) + " " + lang.itemName(d.output.item));
+            if (d.type == BType::Crafter) stat("productiontime", "Time", fmt(std::round(d.craftTime / 6.f) / 10, sec.c_str()));
+        }
+        if (isTurret(d.type) || d.range > 0) {
+            header("function", "Function");
+            if (d.range > 0) stat("range", "Range", fmt(std::round(d.range / tilesize * 10) / 10, blocks.c_str()));
+            if (isTurret(d.type) && d.reload > 0) stat("reload", "Fire rate", fmt(std::round(60.f / d.reload * std::max(1, d.shots) * 10) / 10, per.c_str()));
+            for (int i = 0; i < d.nammo && d.type == BType::ItemTurret; i++)
+                stat("ammo", "Ammo", lang.itemName(d.ammo[i].item) + " : " + fmt(d.ammo[i].bullet.damage, "") +
+                     (d.ammo[i].bullet.splashDamage > 0 ? " + " + fmt(d.ammo[i].bullet.splashDamage, "") : ""));
+            if (d.type == BType::PowerTurret && d.nammo) stat("damage", "Damage", fmt(d.ammo[0].bullet.damage, ""));
+        }
+        if (d.itemCapacity > 0 && (d.type == BType::Storage || d.type == BType::Core)) stat("itemcapacity", "Capacity", fmt((float)d.itemCapacity, lang.get("unit.items", "items").c_str()));
+    } else if (dbTab == 1) {
+        const ItemDef& it = kItems[e];
+        header("general", "General");
+        stat("hardness", "Hardness", std::to_string(it.hardness));
+        stat("flammability", "Flammability", std::to_string((int)std::round(it.flammability * 100)) + "%");
+        stat("explosiveness", "Explosiveness", std::to_string((int)std::round(it.explosiveness * 100)) + "%");
+        stat("buildcost", "Cost", fmt(it.cost, ""));
+    } else {
+        const UnitDef& u = kUnits[e];
+        header("general", "General");
+        stat("health", "Health", fmt(u.health, ""));
+        stat("speed", "Speed", fmt(std::round(u.speed * 60.f / tilesize * 10) / 10, (blocks + per).c_str()));
+        if (u.mineTier >= 0) stat("minetier", "Mine tier", std::to_string(u.mineTier));
+        if (u.buildSpeed > 0) stat("buildspeed", "Build speed", std::to_string((int)std::round(u.buildSpeed * 100)) + "%");
+        if (u.itemCapacity > 0) stat("itemcapacity", "Items", fmt((float)u.itemCapacity, lang.get("unit.items", "items").c_str()));
+        stat("range", "Range", fmt(std::round(u.range / tilesize * 10) / 10, blocks.c_str()));
+        if (u.weapon.bullet.damage > 0) stat("damage", "Damage", fmt(u.weapon.bullet.damage, ""));
+        if (u.weapon.bullet.splashDamage > 0) stat("damage", "Damage", fmt(u.weapon.bullet.splashDamage, ""));
+    }
 }
 
 // ---------------------------------------------------------------- game
@@ -1114,6 +1307,7 @@ void App::draw() {
 
 void App::drawInner() {
     if (screen == Screen::Menu) { drawMenu(); return; }
+    if (screen == Screen::Database) { drawDatabaseTop(); drawDatabaseBottom(); return; }
     drawWorld();
     if (!hideHud) drawHud();
     drawBottom();
@@ -1616,15 +1810,16 @@ void App::drawBottom() {
     Game& g = game;
     gfx::begin(gfx::Bottom, 0x000000ff);  // dialogs on Styles.black
     if (screen == Screen::Pause) {
-        const char* items[3] = {"resume", "savequit", "quit"};
+        const char* items[4] = {"resume", "database", "savequit", "quit"};
         panelHeader(lang.ui("paused"), 3);
         // measured on this console: frames per second, CPU time of the simulation and of the draw calls
         std::snprintf(buf, sizeof buf, "%.1f FPS   sim %.1f ms   %s %.1f ms", perf.fps, perf.simMs, lang.ui("drawcpu").c_str(), perf.drawMs);
         gfx::text(160, 33, 0.38f, kGray, buf, 1);
-        for (int i = 0; i < 3; i++) {
-            float y = 70 + i * 44;
-            choiceFace(30, y, 260, 38, i == pauseIndex);
-            gfx::text(160, y + 10, 0.55f, 0xffffffff, lang.ui(items[i]).c_str(), 1);
+        for (int i = 0; i < 4; i++) {
+            float y = 74 + i * 34;
+            choiceFace(30, y, 260, 30, i == pauseIndex);
+            std::string label = i == 1 ? lang.get("database", "Database") : lang.ui(items[i]);
+            gfx::text(160, y + 6, 0.5f, 0xffffffff, label.c_str(), 1);
         }
         if (autosaveMinutes) std::snprintf(buf, sizeof buf, "%s %u min", lang.ui("autosave").c_str(), autosaveMinutes);
         else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("autosave").c_str(), lang.ui("off").c_str());

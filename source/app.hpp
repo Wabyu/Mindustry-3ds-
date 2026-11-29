@@ -20,7 +20,7 @@ private:
 };
 
 enum class Mode : uint8_t { Build, Break, Mine, Schematic };
-enum class Screen : uint8_t { Menu, Game, Pause, End };
+enum class Screen : uint8_t { Menu, Game, Pause, End, Database };
 
 class App {
 public:
@@ -34,6 +34,12 @@ public:
     Game game;
     Lang lang;
     Screen screen = Screen::Menu;
+    // DatabaseDialog / ContentInfoDialog: blocks, items, units of this build
+    int dbTab = 0, dbIndex = 0, dbScroll = 0;
+    std::vector<int> dbEntries(int tab) const;
+    void updateDatabase(const platform::Input& in);
+    void drawDatabaseTop();
+    void drawDatabaseBottom();
     Mode mode = Mode::Build;
     int category = 2;         // distribution
     int selected[CAT_COUNT] = {};

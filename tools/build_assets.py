@@ -1562,6 +1562,16 @@ def write_lang(up, romfs, blocks, items, units):
     keys = ["block.%s.name" % b["name"] for b in blocks if b["type"] != "Air"]
     keys += ["block.%s.description" % b["name"] for b in blocks if b.get("category")]
     keys += ["item.%s.name" % i["name"] for i in items]
+    keys += ["item.%s.description" % i["name"] for i in items]
+    keys += ["unit.%s.description" % u["name"] for u in units]
+    keys += ["database", "back", "content.block.name", "content.item.name", "content.unit.name",
+             "category.general", "category.power", "category.liquids", "category.items", "category.crafting",
+             "category.function", "category.optional"]
+    keys += ["stat." + k for k in ("health", "size", "buildtime", "buildcost", "input", "output", "poweruse",
+             "basepowergeneration", "powercapacity", "range", "itemcapacity", "liquidcapacity", "productiontime",
+             "ammo", "reload", "damage", "speed", "armor", "flammability", "explosiveness", "radioactivity",
+             "charge", "hardness", "buildspeed", "minespeed", "minetier", "targetsair", "targetsground", "tiles")]
+    keys += ["unit." + k for k in ("seconds", "persecond", "blocks", "powersecond", "itemssecond", "liquidsecond", "items", "minutes")]
     keys += ["unit.%s.name" % u["name"] for u in units]
     keys += ["liquid.%s.name" % n for n in ("water", "oil", "cryofluid", "slag")]
     keys += ["sector.%s.name" % s for s in SECTORS]

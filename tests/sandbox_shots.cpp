@@ -131,6 +131,19 @@ int main(int argc, char** argv) {
     at(40, 12); app.cursorTX = 40; app.cursorTY = 12;
     record(app, "70_schematic");
     app.mode = Mode::Build; app.schem = Schematic{};
+    // database (DatabaseDialog / ContentInfoDialog): a turret, an item, a unit
+    {
+        app.screen = Screen::Database;
+        app.dbTab = 0; auto bl = app.dbEntries(0);
+        app.dbIndex = (int)(std::find(bl.begin(), bl.end(), (int)B_lancer) - bl.begin());
+        platform::Input none2; app.updateDatabase(none2);
+        record(app, "80_database_block");
+        app.dbTab = 1; app.dbIndex = I_thorium; app.dbScroll = 0; app.updateDatabase(none2);
+        record(app, "81_database_item");
+        app.dbTab = 2; app.dbIndex = U_poly; app.dbScroll = 0; app.updateDatabase(none2);
+        record(app, "82_database_unit");
+        app.screen = Screen::Game;
+    }
     // pause screen
     app.perf.fps = 0; app.screen = Screen::Pause; app.pauseIndex = 0;
     record(app, "60_pause");

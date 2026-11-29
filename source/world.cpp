@@ -167,8 +167,10 @@ bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t t
             if (t->build >= 0) {
                 Building& o = builds[t->build];
                 // replacing a conveyor with another of the same size (rotation change / upgrade)
+                // Block.canReplace: same group (transportation belts) and size
+                auto belt = [](BType t) { return t == BType::Conveyor || t == BType::StackConveyor; };
                 bool repl = allowReplace && o.def().size == d.size && o.tx == tx && o.ty == ty &&
-                            o.def().type == d.type && d.type == BType::Conveyor;
+                            belt(o.def().type) && belt(d.type);
                 if (!repl) return false;
             }
             if (d.type == BType::Drill) {
@@ -207,7 +209,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
             Tile* t = tile(x, y);
             if (t && t->build >= 0) {
                 Building& o = builds[t->build];
-                if (o.def().type == BType::Conveyor && kBlocks[block].type == BType::Conveyor && !o.constructing) {
+                if (o.def().type == BType::Conveyor && (kBlocks[block].type == BType::Conveyor || kBlocks[block].type == BType::StackConveyor) && !o.constructing) {
                     prevConveyor = o; keepConveyor = true;
                 }
                 removeBuilding(t->build, false);
@@ -223,6 +225,12 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     b.health = kBlocks[block].health;
     if (kBlocks[block].type == BType::Junction) {
         for (int i = 0; i < 4; i++) { b.jitem[i].clear(); b.jtime[i].clear(); }
+    }
+    if (keepConveyor && kBlocks[block].type == BType::StackConveyor) {
+        // StackConveyorBuild.overwrote: handleStack(first item, its amount)
+        int it = prevConveyor.items.first();
+        if (it >= 0) { b.items.add(it, prevConveyor.items.amount[it]); b.lastItem = (int16_t)it; b.link = ty * width + tx; }
+        keepConveyor = false;
     }
     if (keepConveyor) {
         b.len = prevConveyor.len; b.mid = prevConveyor.mid; b.minitem = prevConveyor.minitem; b.clogHeat = prevConveyor.clogHeat;
@@ -255,7 +263,7 @@ void Game::removeBuilding(int32_t idx, bool destroyed) {
         if (!o.alive || o.links.empty()) continue;
         o.links.erase(std::remove(o.links.begin(), o.links.end(), idx), o.links.end());
     }
-    for (auto& o : builds) if (o.alive && o.link >= 0 && o.link == b.ty * width + b.tx) o.link = -1;
+    for (auto& o : builds) if (o.alive && o.link >= 0 && o.link == b.ty * width + b.tx && o.def().type != BType::StackConveyor) o.link = -1;
     std::vector<int32_t> prox = b.proximity;
     if (b.def().solid) flowDirty = true;
     b.alive = false;
@@ -281,6 +289,7 @@ static bool outputsItems(const BlockDef& d) {
         case BType::Conveyor: case BType::Junction: case BType::Router: case BType::Sorter:
         case BType::OverflowGate: case BType::Bridge: case BType::Drill: case BType::Crafter:
         case BType::Core: case BType::Storage: case BType::ConsumeGen: case BType::Separator:
+        case BType::StackConveyor:
             return true;
         default: return false;
     }
@@ -307,6 +316,16 @@ static bool neighbourAt(Game& g, int x, int y, uint8_t team, bool usePlans, Tile
     return false;
 }
 
+// Block.rotatedOutput: rotating blocks output forward, except a StackConveyor unloading (router mode)
+static bool rotatedOutput(Game& g, const TileBlock& o) {
+    if (!kBlocks[o.block].rotate) return false;
+    if (kBlocks[o.block].type == BType::StackConveyor) {
+        Building* b = g.buildAt(o.tx, o.ty);
+        if (b && b->block == o.block) return b->stackState != 2;
+    }
+    return true;
+}
+
 // Autotiler.blends(tile, rotation, ..., direction) + Conveyor.blends
 static bool conveyorBlendsAt(Game& g, int tx, int ty, int rotation, uint8_t team, int direction, bool usePlans, TileBlock* who = nullptr) {
     int dir = ((rotation - direction) % 4 + 4) % 4;
@@ -322,7 +341,7 @@ static bool conveyorBlendsAt(Game& g, int tx, int ty, int rotation, uint8_t team
     if (!(outputsItems(od) || (lookingAt && hasItems(od)))) return false;
     // lookingAtEither
     if (lookingAt) return true;
-    if (!od.rotate) return true;  // !rotatedOutput
+    if (!rotatedOutput(g, other)) return true;
     return other.tx + d4x[other.rotation] == tx && other.ty + d4y[other.rotation] == ty;
 }
 
@@ -352,6 +371,58 @@ void Game::conveyorTiling(int tx, int ty, int rotation, uint8_t team, bool usePl
     }
 }
 
+// StackConveyor.blends for the current state of `b`
+static bool stackBlends(Game& g, const Building& b, int direction, int state) {
+    int dir = ((b.rotation - direction) % 4 + 4) % 4;
+    Building* o = g.buildAt(b.tx + d4x[dir], b.ty + d4y[dir]);
+    if (!o || o->team != b.team || o->constructing) return false;
+    TileBlock other{o->block, o->tx, o->ty, o->rotation};
+    const BlockDef& od = o->def();
+    if (!outputsItems(od)) return false;
+    int fx = b.tx + d4x[b.rotation], fy = b.ty + d4y[b.rotation];
+    int ox0, oy0, ox1, oy1;
+    g.linkedTiles(o->block, o->tx, o->ty, ox0, oy0, ox1, oy1);
+    bool lookingAt = fx >= ox0 && fx <= ox1 && fy >= oy0 && fy <= oy1;
+    bool rot = rotatedOutput(g, other);
+    bool facing = o->tx + d4x[o->rotation] == b.tx && o->ty + d4y[o->rotation] == b.ty;
+    if (state == 1) return lookingAt || !rot || facing;  // lookingAtEither (standard conveyor mode)
+    if (od.type != BType::StackConveyor) return false;
+    // Autotiler.blendsArmored
+    if (lookingAt) return true;
+    if (!rot) return g.relativeTo(*o, b) == b.rotation;
+    return facing;
+}
+
+// StackConveyorBuild.onProximityUpdate
+static void stackConveyorProximity(Game& g, int32_t idx) {
+    Building& b = g.builds[idx];
+    int last = b.stackState;
+    int state = 0;
+    bool l = stackBlends(g, b, 1, 0), r = stackBlends(g, b, 3, 0);
+    bool front = stackBlends(g, b, 0, 0), back = stackBlends(g, b, 2, 0);
+    Building* bk = g.buildAt(b.tx - d4x[b.rotation], b.ty - d4y[b.rotation]);
+    bool backUnload = bk && bk->def().type == BType::StackConveyor && bk->stackState == 2;
+    if (!l && !r && front && (!back || backUnload)) state = 1;
+    if (!l && !r && !front && back) state = 2;  // outputRouter
+    if (state == 1)
+        for (int32_t p : b.proximity) {
+            Building& n = g.builds[p];
+            if (n.def().type == BType::StackConveyor && n.tx + d4x[n.rotation] == b.tx && n.ty + d4y[n.rotation] == b.ty) { state = 0; break; }
+        }
+    b.stackState = (uint8_t)state;
+    b.blendprox = 0;
+    for (int i = 0; i < 4; i++) if (stackBlends(g, b, i, state)) b.blendprox |= (uint8_t)(1 << i);
+    if (state != last) {
+        b.proxUpdating = true;
+        std::vector<int32_t> prox = b.proximity;
+        for (int32_t p : prox) {
+            Building& n = g.builds[p];
+            if (!(n.def().type == BType::StackConveyor && n.proxUpdating && n.stackState != 2)) g.updateProximity(p);
+        }
+        b.proxUpdating = false;
+    }
+}
+
 void Game::updateProximity(int32_t idx) {
     Building& b = builds[idx];
     if (!b.alive) return;
@@ -372,6 +443,16 @@ void Game::updateProximity(int32_t idx) {
     b.sleeping = false;
 
     if (b.def().type == BType::Conduit) liquidTiling(b);
+    if (b.def().type == BType::StackConveyor) stackConveyorProximity(*this, idx);
+    if (b.def().attribute >= 0) {
+        // Block.sumAttribute: floor attribute of every linked tile (deep floors count 0 unless floating)
+        b.attrsum = 0;
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                Tile* t = tile(x, y);
+                if (t && !(kBlocks[t->floor].isDeep && !b.def().floating)) b.attrsum += kBlocks[t->floor].attrs[b.def().attribute];
+            }
+    }
     if (b.def().type == BType::Pump) {
         // Pump.onProximityUpdate: liquidDrop and sum of liquidMultiplier of the pumpable tiles
         b.pumpDrop = -1; b.pumpTiles = 0;
@@ -528,6 +609,12 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
             return (((direction == 0) && b.minitem >= 0.4f) || ((direction % 2 == 1) && b.minitem > 0.7f)) &&
                    !(srcRot && nx == &source);
         }
+        case BType::StackConveyor: {  // StackConveyorBuild.acceptItem
+            if (b.progress > 2.f - 1.f) return false;  // cooldown > recharge - 1
+            int fi = buildIndexAt(b.tx + d4x[b.rotation], b.ty + d4y[b.rotation]);
+            return b.stackState == 1 && !(b.items.total > 0 && !b.items.has(item)) &&
+                   b.items.total < d.itemCapacity && !(fi >= 0 && &builds[fi] == &source);
+        }
         case BType::Junction: {
             int rel = relativeTo(source, b);
             if (rel < 0 || (int)b.jitem[rel].size() >= std::max(1, d.capacity)) return false;
@@ -594,6 +681,11 @@ void Game::handleItem(Building& b, Building& source, int item) {
             b.ids[at] = (int16_t)item; b.xs[at] = x; b.ys[at] = back ? 0.f : 0.5f;
             return;
         }
+        case BType::StackConveyor:
+            if (b.items.total == 0) b.link = b.ty * width + b.tx;  // poofIn
+            b.items.add(item, 1);
+            b.lastItem = (int16_t)item;
+            return;
         case BType::Junction: {
             int rel = relativeTo(source, b);
             if (rel < 0) return;

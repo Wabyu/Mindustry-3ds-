@@ -301,7 +301,9 @@ static void updateCrafter(Game& g, Building& b, float delta) {
     eff = std::fmin(eff, liquidEfficiency(b, d, delta));
     b.efficiency = eff;
     if (eff > 0) {
-        b.progress += 1.f / d.craftTime * eff * delta;
+        // AttributeCrafter.getProgressIncrease * efficiencyMultiplier()
+        float mul = d.attribute >= 0 ? d.baseEfficiency + std::fmin(d.maxBoost, d.boostScale * b.attrsum) : 1.f;
+        b.progress += 1.f / d.craftTime * eff * mul * delta;
         b.warmup = approach(b.warmup, 1.f, d.warmupSpeed * delta);
         consumeLiquid(g, b, d, eff, delta);
         if (d.outputLiquid >= 0) {
@@ -334,7 +336,9 @@ static void updateSeparator(Game& g, Building& b, float delta) {
     b.efficiency = eff;
     b.totalProgress += b.warmup * delta;
     if (eff > 0) {
-        b.progress += 1.f / d.craftTime * eff * delta;
+        // AttributeCrafter.getProgressIncrease * efficiencyMultiplier()
+        float mul = d.attribute >= 0 ? d.baseEfficiency + std::fmin(d.maxBoost, d.boostScale * b.attrsum) : 1.f;
+        b.progress += 1.f / d.craftTime * eff * mul * delta;
         b.warmup = lerp(b.warmup, 1.f, std::fmin(1.f, 0.02f * delta));
         consumeLiquid(g, b, d, eff, delta);
     } else {
@@ -627,6 +631,33 @@ static void updateLiquidBlock(Game& g, Building& b, float delta) {
     }
 }
 
+// StackConveyorBuild.updateTile (outputRouter = true, recharge = 2, no power)
+static void updateStackConveyor(Game& g, Building& b, float delta) {
+    const BlockDef& d = b.def();
+    static const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
+    float eff = b.efficiency;
+    if (b.progress > 0) b.progress = std::clamp(b.progress - d.speed * eff * delta, 0.f, 2.f);
+    if (b.link == -1 || b.progress > 0) return;
+    if (b.lastItem < 0 || !b.items.has(b.lastItem)) b.lastItem = (int16_t)b.items.first();
+    if (b.stackState == 2) {  // unload: dump until nothing accepts
+        while (b.lastItem >= 0 && g.dump(b, b.lastItem)) {
+            if (b.items.total == 0) { b.link = -1; b.lastItem = -1; }  // poofOut
+            else if (!b.items.has(b.lastItem)) b.lastItem = (int16_t)b.items.first();
+        }
+    } else if (b.stackState != 1 || b.items.total >= d.itemCapacity) {
+        Building* e = g.buildAt(b.tx + dx[b.rotation], b.ty + dy[b.rotation]);
+        if (e && e->def().type == BType::StackConveyor && e->team == b.team && !e->constructing && e->link == -1) {
+            for (int i = 0; i < ITEM_COUNT; i++) if (b.items.amount[i]) e->items.add(i, b.items.amount[i]);
+            e->lastItem = b.lastItem;
+            e->link = b.ty * g.width + b.tx;
+            b.link = -1;
+            b.items = ItemModule{};
+            b.progress = 2.f;   // recharge
+            e->progress = 1.f;
+        }
+    }
+}
+
 static int peekAmmo(const Building& b) { return b.ammo.empty() ? -1 : b.ammo.back().item; }
 
 static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
@@ -694,6 +725,7 @@ void Game::updateBuilding(int32_t idx, float delta) {
     if (!b.alive || b.constructing) return;
     switch (b.def().type) {
         case BType::Conveyor: updateConveyor(*this, b, delta); break;
+        case BType::StackConveyor: updateStackConveyor(*this, b, delta); break;
         case BType::Junction: updateJunction(*this, b, delta); break;
         case BType::Router: updateRouter(*this, b, delta); break;
         case BType::Bridge: updateBridge(*this, b, delta); break;

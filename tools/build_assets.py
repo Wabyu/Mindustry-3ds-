@@ -49,7 +49,7 @@ BUILDABLE = {
     "solarPanel": "Solar", "largeSolarPanel": "Solar",
     "mechanicalPump": "Pump", "conduit": "Conduit", "liquidTank": "LiquidRouter",
     # 0.4 lot 1: transport and liquids
-    "unloader": "Unloader", "armoredConveyor": "Conveyor", "phaseConveyor": "Bridge",
+    "unloader": "Unloader", "armoredConveyor": "Conveyor", "plastaniumConveyor": "StackConveyor", "phaseConveyor": "Bridge",
     "liquidRouter": "LiquidRouter", "liquidJunction": "LiquidJunction",
     "bridgeConduit": "LiquidBridge", "phaseConduit": "LiquidBridge",
     "pulseConduit": "Conduit", "platedConduit": "Conduit",
@@ -388,6 +388,9 @@ def collect_blocks(up, used_env_names):
             m = re.match(r"limitRange\(([^)]*)\)$", st)
             if m:  # Turret.limitRange(margin = 9): bullet.lifetime = (range + margin) / speed
                 b["limit_range"] = jc.evaluate(m.group(1), {}) if m.group(1).strip() else 9.0
+            m = re.match(r"attributes\.set\(Attribute\.(\w+),\s*([^)]*)\)$", st)
+            if m:  # Floor.attributes (Attribute.heat / spores / water / oil)
+                b.setdefault("attrs", {})[m.group(1)] = jc.evaluate(m.group(2), {})
             m = re.match(r"shoot\.(\w+)\s*=\s*(.+)$", st)
             if m:
                 b.setdefault("shoot", {})[m.group(1)] = jc.evaluate(m.group(2), {})
@@ -725,6 +728,17 @@ def assign_sprites(up, sp, blocks, items, units):
                     b["spr_extra"] = k
                 sp.add_derived(src + "-bothalf", src, lambda im: im.crop((im.width // 2, 0, im.width, im.height)))
             continue
+        if t == "StackConveyor":
+            # StackConveyor: regions[state] (@-0..2), edge, stack; sliced(regions[0]) for the end joints
+            b["spr_var"] = sp.add(n + "-0")
+            sp.add(n + "-1"); sp.add(n + "-2")
+            b["spr_top"] = sp.add(n + "-edge")
+            b["spr_rot"] = sp.add(n + "-stack")
+            src = n + "-0"
+            b["spr_extra"] = sp.add_derived(src + "-tophalf", src, lambda im: im.crop((0, 0, im.width // 2, im.height)))
+            sp.add_derived(src + "-bothalf", src, lambda im: im.crop((im.width // 2, 0, im.width, im.height)))
+            b["spr"] = sp.add(n)
+            continue
         if t == "Conduit":
             # Conduit.drawAt: bottom (Draw.color(botColor 565656), multiplied), liquid, top; 5 blend variants
             bot = n if up.sprite(n + "-bottom-0") else "conduit"  # @Load(fallback = "conduit-bottom-#")
@@ -1005,7 +1019,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
                   "{%s}, %d, {%s}, %d, {%d, %d}, %s, %s, %s, "
                   "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %s, "
                   "%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, "
-                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s},") % (
+                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s},") % (
             b["name"], b["type"], cat_i, size, flag("solid"), flag("rotate"), buildable,
             cfloat(health), cfloat(build_cost), int(num("itemCapacity", 10)),
             req_s, len(reqs[:4]), cons_s, len(b["consumes"][:3]),
@@ -1025,7 +1039,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             b.get("spr_icon", -1), 1 if b.get("square", True) else 0,
             liquid_cols(b, num, flag), VARIANT.get(b["field"], 0),
             cfloat(num("liquidBoostIntensity", 1.6) if b.get("boost") else 0),
-            extra_cols(b, num),
+            extra_cols(b, num), attr_cols(b, num),
         ))
         b["tier"] = int(num("tier"))
     c.append("};")
@@ -1083,6 +1097,22 @@ def extra_cols(b, num):
         ids.get(out[0], -1) if out else -1, cfloat(out[1] if out else 0), res_s, len(res),
         cfloat(num("heating", 0.01) if b["type"] == "Reactor" else 0), cfloat(num("coolantPower", 0.5) if b["type"] == "Reactor" else 0),
         cfloat(num("explosionRadius", 0)), cfloat(num("explosionDamage", 0)), lay_s, len(layers))
+
+
+ATTRIBUTES = ["heat", "spores", "water", "oil"]
+
+
+def attr_cols(b, num):
+    """Floor attributes, AttributeCrafter attribute / baseEfficiency / boostScale / maxBoost."""
+    attrs = b.get("attrs", {})
+    a_s = ", ".join(cfloat(attrs.get(a, 0)) for a in ATTRIBUTES)
+    attr = -1
+    if b.get("class") == "AttributeCrafter":
+        ref = b["vals"].get("attribute")
+        name = getattr(ref, "field", None) or (ref.split(".")[-1] if isinstance(ref, str) else "heat")
+        attr = ATTRIBUTES.index(name) if name in ATTRIBUTES else -1
+    return "{%s}, %d, %s, %s, %s" % (a_s, attr, cfloat(num("baseEfficiency", 1)),
+                                     cfloat(num("boostScale", 1)), cfloat(num("maxBoost", 1)))
 
 
 def liquid_cols(b, num, flag):

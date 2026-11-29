@@ -633,6 +633,27 @@ void App::drawBlock(int block, float sx, float sy, int rot, const Building* b, u
             gfx::sprite(d.sprVar + bits * 4 + frame, sx, sy, rot * 90.f, scx, scy, tint, blend);
             break;
         }
+        case BType::StackConveyor: {  // StackConveyorBuild.draw: regions[state], edges, end joints
+            int state = b ? b->stackState : 0;
+            uint8_t prox = b ? b->blendprox : 0;
+            gfx::sprite(d.sprVar + state, sx, sy, rot * 90.f, 1, 1, tint, blend);
+            for (int i = 0; i < 4; i++)
+                if (!(prox & (1 << i))) gfx::sprite(d.sprTop, sx, sy, (rot - i) * 90.f, 1, 1, tint, blend);
+            if (b) {
+                static const int dx4[4] = {1, 0, -1, 0}, dy4[4] = {0, 1, 0, -1};
+                float off = tilesize * 0.75f * kZoom;
+                for (int i = 0; i < 4; i++) {
+                    if (!(prox & (1 << i))) continue;
+                    if (state == 1 && i == 0) continue;
+                    if (state != 1 && !(state == 2 && i == 0)) continue;
+                    int dir = ((rot - i) % 4 + 4) % 4;
+                    Building* n = game.buildAt(b->tx + dx4[dir], b->ty + dy4[dir]);
+                    if (!n || n->def().squareSprite) continue;
+                    gfx::sprite(d.sprExtra + (state == 1 ? 1 : 0), sx + dx4[dir] * off, sy - dy4[dir] * off, dir * 90.f);
+                }
+            }
+            break;
+        }
         case BType::Drill:  // Drill.draw: region, rotator (timeDrilled * rotateSpeed), top
             gfx::sprite(d.spr, sx, sy, 0, 1, 1, tint, blend);
             gfx::sprite(d.sprRot, sx, sy, b ? b->timeDrilled * 2.f : 0, 1, 1, tint, blend);
@@ -946,6 +967,26 @@ void App::drawWorld() {
                 worldToScreen(*this, x * tilesize + v1x * b->ys[i] + v2x, y * tilesize + v1y * b->ys[i] + v2y, sx, sy);
                 gfx::sprite(kItems[b->ids[i]].spr, sx, sy, 0, 0.5f, 0.5f);
             }
+        }
+    // stacks on plastanium conveyors (StackConveyorBuild.draw: stack and item move from the source tile)
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++) {
+            Building* b = g.buildAt(x, y);
+            if (!b || b->def().type != BType::StackConveyor || b->link < 0 || b->lastItem < 0 || b->constructing) continue;
+            int fx = b->link % g.width, fy = b->link / g.width;
+            Building* from = g.buildAt(fx, fy);
+            int fromRot = from ? from->rotation : b->rotation;
+            float t = 1.f - b->progress;
+            float wx = lerp(fx * tilesize, x * tilesize, t), wy = lerp(fy * tilesize, y * tilesize, t);
+            float a = (fromRot % 4) * 90.f, bb = (b->rotation % 4) * 90.f;
+            if (fromRot % 4 == 3 && b->rotation % 4 == 0) a = -90;
+            if (fromRot % 4 == 0 && b->rotation % 4 == 3) a = 360;
+            float k = 1.f - std::clamp(b->progress * 2.f, 0.f, 1.f);
+            k = k * k * (3 - 2 * k);  // Interp.smooth
+            worldToScreen(*this, wx, wy, sx, sy);
+            gfx::sprite(b->def().sprRot, sx, sy, lerp(a, bb, k));
+            float sz = 0.5f * lerp(std::fmin((float)b->items.total / b->def().itemCapacity, 1.f), 1.f, 0.4f);
+            gfx::sprite(kItems[b->lastItem].spr, sx, sy, 0, sz, sz);
         }
     // bridges
     for (auto& b : g.builds) {

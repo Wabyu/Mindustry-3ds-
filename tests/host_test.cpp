@@ -811,6 +811,65 @@ static void testLot2b() {
           "format 3: output liquid and reactor heat restored");
 }
 
+static long copperOutsideCore(Game& g) {
+    long n = 0;
+    for (auto& b : g.builds) if (b.alive && b.def().type != BType::Core) n += b.items.amount[I_copper];
+    return n;
+}
+
+static void testPlastaniumAndCultivator() {
+    // StackConveyor: unloader -> load dock, 5 move tiles, unload end dumping into the core
+    Game g; emptyMap(g, 40, 20); g.spawnPlayer = false;
+    g.addBuilding(B_core_shard, 16, 5, TeamSharded, 0);
+    int cont = g.addBuilding(B_container, 5, 5, TeamSharded, 0);
+    g.builds[cont].items.add(I_copper, 300);
+    g.addBuilding(B_unloader, 7, 5, TeamSharded, 0);
+    int pc[7];
+    for (int x = 8; x <= 14; x++) pc[x - 8] = g.addBuilding(B_plastanium_conveyor, x, 5, TeamSharded, 0);
+    CHECK(g.builds[pc[0]].stackState == 1 && g.builds[pc[3]].stackState == 0 && g.builds[pc[6]].stackState == 2,
+          "plastanium line states: load %d, move %d, unload %d", g.builds[pc[0]].stackState, g.builds[pc[3]].stackState, g.builds[pc[6]].stackState);
+    CHECK((g.builds[pc[3]].blendprox & 5) == 5 && !(g.builds[pc[3]].blendprox & 10), "middle tile blends front and back only (edges on the sides)");
+    int maxStack = 0, firstArrival = -1;
+    long total0 = copperOutsideCore(g);
+    bool conserved = true;
+    for (int i = 0; i < 60 * 40; i++) {
+        g.update(1.f);
+        for (int k = 1; k < 6; k++) maxStack = std::max(maxStack, (int)g.builds[pc[k]].items.total);
+        if (firstArrival < 0 && g.builds[pc[6]].items.total > 0) firstArrival = i;
+        if (copperOutsideCore(g) + g.itemsDelivered[I_copper] != total0) conserved = false;
+        if (i == 600) {  // save and reload in transit
+            auto bytes = saveGame(g); Game h;
+            bool ok = loadGame(h, bytes);
+            CHECK(ok && copperOutsideCore(h) + h.itemsDelivered[I_copper] == total0 && h.buildAt(10, 5)->stackState == 0 &&
+                  h.buildAt(14, 5)->stackState == 2, "plastanium: reload in transit keeps %ld copper and the states", total0);
+            g = std::move(h);
+            for (int x = 8; x <= 14; x++) pc[x - 8] = g.buildIndexAt(x, 5);
+        }
+    }
+    CHECK(maxStack == 10, "stacks of %d items (itemCapacity 10) travel the line", maxStack);
+    // a stack crosses one tile per 1 / speed = 15 ticks of cooldown: 6 hops ~ 90 ticks after the first full load
+    CHECK(firstArrival > 0 && firstArrival < 220, "first stack reached the unload end after %d ticks", firstArrival);
+    CHECK(conserved && g.itemsDelivered[I_copper] == 300, "plastanium: all 300 copper delivered, none lost or duplicated (%ld)", g.itemsDelivered[I_copper]);
+    // replacing a loaded conveyor by a plastanium conveyor keeps its items (StackConveyorBuild.overwrote)
+    Game r; emptyMap(r, 20, 10); r.spawnPlayer = false;
+    int c = r.addBuilding(B_conveyor, 5, 5, TeamSharded, 0);
+    Building tmp; r.handleItem(r.builds[c], tmp, I_copper);
+    CHECK(r.validPlace(B_plastanium_conveyor, 5, 5, 0, TeamSharded), "a plastanium conveyor can replace a conveyor");
+    int p = r.addBuilding(B_plastanium_conveyor, 5, 5, TeamSharded, 0);
+    CHECK(r.builds[p].items.amount[I_copper] == 1 && r.builds[p].link >= 0, "replaced conveyor's item kept as a stack");
+    // AttributeCrafter: cultivator on moss (spores 0.15 x 4 tiles) works 1.6x faster
+    Game a; emptyMap(a, 60, 30); a.spawnPlayer = false;
+    a.addBuilding(B_core_shard, 55, 25, TeamSharded, 0);
+    for (int y = 10; y <= 11; y++) for (int x = 30; x <= 31; x++) a.tile(x, y)->floor = B_moss;
+    int plain = poweredBlock(a, B_cultivator, 10, 10);
+    int moss = poweredBlock(a, B_cultivator, 30, 10);
+    CHECK(std::fabs(a.builds[moss].attrsum - 0.6f) < 1e-4, "cultivator on moss: attrsum %.2f", a.builds[moss].attrsum);
+    for (int i = 0; i < 500; i++) { topUp(a.builds[plain], L_water, 10); topUp(a.builds[moss], L_water, 10); a.update(1.f); }
+    float pp = a.builds[plain].items.amount[I_spore_pod] + a.builds[plain].progress;
+    float pm = a.builds[moss].items.amount[I_spore_pod] + a.builds[moss].progress;
+    CHECK(std::fabs(pm / pp - 1.6f) < 0.03f, "cultivator: %.2f crafts on stone, %.2f on moss in 500 ticks (ratio %.3f, expected 1.6)", pp, pm, pm / pp);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) romfs = argv[1];
     testDrillToCore();
@@ -834,6 +893,7 @@ int main(int argc, char** argv) {
     testSaveV2From03();
     testLot2a();
     testLot2b();
+    testPlastaniumAndCultivator();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;
 }

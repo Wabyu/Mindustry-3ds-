@@ -15,7 +15,8 @@ enum class BType : uint8_t {
     Solar,  // SolarGenerator
     Pump, Conduit, LiquidRouter,  // liquids
     Unloader, LiquidJunction, LiquidBridge,
-    Diode, Separator, Reactor
+    Diode, Separator, Reactor,
+    StackConveyor
 };
 
 // mindustry.type.Category order
@@ -77,6 +78,8 @@ struct BlockDef {
     float heating, coolantPower;                     // NuclearReactor
     float explosionRadius, explosionDamage;          // PowerGenerator explosion (tiles, damage)
     struct Layer { int16_t spr; uint8_t kind; } layers[6]; int nlayers;  // DrawMulti order
+    float attrs[4];                                  // Floor.attributes: heat, spores, water, oil
+    int8_t attribute; float baseEfficiency, boostScale, maxBoost;  // AttributeCrafter (-1: none)
     // variant: 1 armored (accept from belts/behind only), 2 no leak, 4 plain ItemBridge
 };
 

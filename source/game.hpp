@@ -49,6 +49,8 @@ struct Building {
     int32_t next = -1;
     bool aligned = false;
     uint8_t blendbits = 0, blending = 0; int8_t blendsclx = 1, blendscly = 1;  // Autotiler results
+    // StackConveyor: state (0 move, 1 load, 2 unload), blendprox; link = source tile, progress = cooldown
+    uint8_t stackState = 0, blendprox = 0; bool proxUpdating = false;
     // Router / sorter
     int16_t lastItem = -1;
     int32_t lastInput = -1;    // tile index
@@ -70,7 +72,8 @@ struct Building {
     float liquidAmount = 0, smoothLiquid = 0;
     int16_t pumpDrop = -1; float pumpTiles = 0;
     int16_t outLiquid = -1; float outAmount = 0;  // GenericCrafter.outputLiquid slot
-    float heat = 0;                               // NuclearReactor  // Pump.onProximityUpdate: liquidDrop, amount
+    float heat = 0;                               // NuclearReactor
+    float attrsum = 0;                            // AttributeCrafter.attrsum  // Pump.onProximityUpdate: liquidDrop, amount
     // Power
     int32_t graph = -1;
     std::vector<int32_t> links;  // power node lasers (building indices)

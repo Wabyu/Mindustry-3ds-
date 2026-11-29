@@ -7,7 +7,7 @@ Point de départ : `3a7cf8a` (0.3.2 avec musique). Lots demandés, dans l'ordre 
 | 1. Transport et liquides | **fait** | — (tapis plastanium terminé au lot 3) |
 | 2. Industrie et énergie | **fait** (lots 2a, 2b, attribut du cultivateur) | flaques (`Puddles`) de pétrole et leur inflammabilité |
 | 3. Défense | **fait** ([LOT3_0.4.md](LOT3_0.4.md)) | boules de feu, flaques, armure des unités, clignotement des murs ; tourelles Wave/Ripple et suivantes hors périmètre |
-| 4. Unités | à faire | usines sol/air, reconstructeur T2, poly/mono, commandement tactile, ralliement |
+| 4. Unités | 4a jouable : usines de Dagger et Flare, commande de groupe et ralliement | autres plans, drones Mono/Poly, reconstructeur T2 et transport de charges entre bâtiments |
 | 5. Construction | à faire | tracé en L, remplacement en ligne, schémas, démolition de zone, minimap, catalogue, diagnostic |
 | 6. Progression | à faire | tutoriel Ground Zero à objectifs, recherche, noyaux, cargaisons, aperçu des vagues, modes survie et bac à sable, seeds |
 
@@ -18,4 +18,10 @@ Contraintes à garder :
 - Build : `ffmpeg` sur l'hôte pour `romfs/music/*.pcm` si le conteneur devkitARM n'en a pas.
 
 Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dans le conteneur devkitARM, CIA vérifié) ; `SKIP_ATLAS=1 sh tests/run_scenes.sh` après `tools/atlas_debug.sh` dans le conteneur ; `tests/defense_shots.cpp` pour les captures du lot 3.
-Prochain lot : 4 (unités : usines sol/air, reconstructeur T2, poly/mono, commandement tactile, ralliement).
+**En jeu (lot 4a).** Ouvrir la catégorie Unités et orienter la sortie avec X avant la pose. Alimenter l’usine en électricité et en matériaux. Appuyer sur A sur l’usine puis toucher Dagger ou Flare pour lancer la production. Désélectionner le plan remet le cycle en cours à zéro et conserve les matériaux. Un cycle dure 15 secondes à pleine puissance. La sortie doit être libre. Une unité prête attend si la sortie est bloquée ou le plafond atteint.
+
+**Ralliement.** Dans la configuration de l’usine, placer le curseur sur la destination et valider avec A. Les prochaines unités y vont. Activer « Commander le groupe » avant de valider transmet aussi l’ordre aux unités alliées du même type déjà sorties. Valider sur l’usine efface l’ordre. Le Dagger se déplace en ligne directe et glisse le long des obstacles. Un trajet autour d’une grande muraille peut demander un point intermédiaire.
+
+**Sauvegarde.** Le format 5 mémorise le plan, son avancement, l’unité en attente et les ordres de ralliement. Le chargeur accepte aussi les formats 1 à 4.
+
+Suite du lot 4 : Mono et Poly, reconstructeur additif, autres plans des usines et acheminement des charges.

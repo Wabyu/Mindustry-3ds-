@@ -1129,7 +1129,59 @@ static void testLot3Fires() {
     CHECK(loadGame(h, bytes) && h.fires.size() == g.fires.size(), "format 4: %d fires restored", (int)h.fires.size());
 }
 
+static void testUnitFactories() {
+    Game g; emptyMap(g, 32, 32); g.spawnPlayer = false;
+    g.addBuilding(B_core_shard, 18, 18, TeamSharded, 0);
+    int id = g.addBuilding(B_ground_factory, 10, 10, TeamSharded, 1);
+    Building& factory = g.builds[id];
+    Building source; source.team = TeamSharded;
+    CHECK(!g.acceptItem(factory, source, I_lead), "unconfigured factory declines input");
+    factory.factorySelected = true;
+    factory.rallyTile = 16 * g.width + 10;
+    CHECK(g.acceptItem(factory, source, I_lead) && !g.acceptItem(factory, source, I_coal), "factory filters the selected recipe");
+    factory.items.add(I_lead, 20); factory.items.add(I_silicon, 10);
+    CHECK(!g.acceptItem(factory, source, I_lead), "factory stores at most two batches per ingredient");
+    g.updateBuilding(id, 900);
+    CHECK(factory.progress == 0 && g.units.empty(), "no factory progress without power");
+    factory.powerStatus = 0.5f;
+    g.updateBuilding(id, 900);
+    CHECK(std::fabs(factory.progress - 450) < 0.01f && g.units.empty(), "half power advances the unit plan at half speed");
+    Game restored;
+    CHECK(loadGame(restored, saveGame(g)), "mid-production factory save loads");
+    Building& loaded = *restored.buildAt(10, 10);
+    CHECK(loaded.factorySelected && loaded.rallyTile == factory.rallyTile && loaded.progress == 450, "plan, progress and rally tile survive reload");
+    loaded.powerStatus = 1;
+    restored.addBuilding(B_copper_wall, 10, 12, TeamSharded, 0);
+    restored.updateBuilding(loaded.id, 450);
+    CHECK(loaded.payloadReady && restored.units.empty() && loaded.items.amount[I_silicon] == 0, "solid exit retains the finished, paid Dagger");
+    Game again;
+    CHECK(loadGame(again, saveGame(restored)), "blocked payload reloads");
+    Building& ready = *again.buildAt(10, 10);
+    again.removeBuilding(again.buildAt(10, 12)->id, false);
+    again.updateBuilding(ready.id, 31);
+    CHECK(!ready.payloadReady && again.units.size() == 1 && again.units[0].type == U_dagger &&
+          again.units[0].rallyTile == loaded.rallyTile && again.units[0].y == 12 * tilesize,
+          "exactly one Dagger exits the rotated factory and inherits rally order");
+    again.spawnPlayer = false;
+    for (int i = 0; i < 100; i++) again.updateUnits(1);
+    CHECK(again.units[0].y > 15 * tilesize && again.units[0].targetBuild < 0 && again.bullets.empty(), "ally follows rally and holds fire around friendly buildings");
+    int foe = again.spawnUnit(U_dagger, TeamCrux, 10 * tilesize, 18 * tilesize);
+    again.units[0].retarget = 0;
+    again.updateUnits(1);
+    CHECK(again.units[0].targetUnit == foe, "deployed Dagger targets an enemy");
+    int ai = g.addBuilding(B_air_factory, 4, 4, TeamSharded, 2);
+    Building& air = g.builds[ai];
+    air.factorySelected = true; air.items.add(I_silicon, 15); air.powerStatus = 1;
+    for (int i = 0; i < 8; ++i) g.spawnUnit(U_flare, TeamSharded, 4, 4);
+    g.updateBuilding(ai, 900);
+    CHECK(air.payloadReady && g.units.size() == 8, "Shard unit cap holds ninth Flare");
+    g.units[0].alive = false;
+    g.updateBuilding(ai, 31);
+    CHECK(!air.payloadReady && g.units[0].alive && g.units[0].type == U_flare && g.units[0].x == 2 * tilesize, "Flare deploys when a slot becomes available");
+}
+
 int main(int argc, char** argv) {
+    testUnitFactories();
     if (argc > 1) romfs = argv[1];
     testDrillToCore();
     testConveyorThroughput();

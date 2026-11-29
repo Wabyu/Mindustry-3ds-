@@ -65,6 +65,8 @@ struct Building {
     // Drill / crafter
     float progress = 0, warmup = 0, timeDrilled = 0, totalProgress = 0;
     int16_t dominantItem = -1; int dominantItems = 0;
+    bool factorySelected = false, payloadReady = false;
+    int32_t rallyTile = -1;
     // Generator
     float generateTime = 0, productionEfficiency = 0;
     // Liquids (LiquidModule, single current liquid: enough while only water is ported)
@@ -116,6 +118,7 @@ struct Unit {
     int16_t stackItem = -1; int stackAmount = 0;
     int32_t mineTile = -1; float mineTimer = 0;
     float walkTime = 0;
+    int32_t rallyTile = -1;
     bool isPlayer = false;
     float hitTime = 0;
     // StatusComp: active effects and the multipliers they give this tick
@@ -160,7 +163,7 @@ enum class Reason : uint8_t {
     None, NoFuel, NoPower, LowPower, MissingItem, OutputFull, NoOre, NoAmmo,
     Charging, Discharging, BatteryFull, BatteryEmpty, Unpowered,
     MissingLiquid, LiquidFull, NoLiquidFloor, Overheat,
-    ShieldBroken
+    ShieldBroken, NoPlan, AwaitDeployment
 };
 struct StatusInfo { Status status; Reason reason; int16_t item; float value; };
 
@@ -260,6 +263,7 @@ public:
 
     // units
     int32_t spawnUnit(int16_t type, uint8_t team, float x, float y);
+    void updateFactory(Building& b, float delta);
     void updateUnits(float delta);
     void updateBullets(float delta);
     void damageBuilding(int32_t idx, float amount);

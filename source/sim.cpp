@@ -770,6 +770,49 @@ static void updateTurret(Game& g, Building& b, int32_t idx, float delta) {
     }
 }
 
+static bool factorySupplied(const Building& b) {
+    if (!b.factorySelected || b.payloadReady) return false;
+    for (int i = 0; i < b.def().nconsumes; i++) {
+        const Stack& cost = b.def().consumes[i];
+        if (!b.items.has(cost.item, cost.amount)) return false;
+    }
+    return true;
+}
+
+void Game::updateFactory(Building& b, float delta) {
+    const BlockDef& d = b.def();
+    if (!b.payloadReady) {
+        if (!factorySupplied(b) || b.powerStatus <= 0.f) return;
+        b.progress += delta * b.powerStatus;
+        if (b.progress < d.craftTime) return;
+        for (int i = 0; i < d.nconsumes; i++) b.items.remove(d.consumes[i].item, d.consumes[i].amount);
+        b.progress = 0;
+        b.payloadReady = true;
+        b.dumpTimer = 0;
+    }
+    // Keep the finished payload if the exit is blocked or a unit cap is reached.
+    // Retry twice a second so a full factory does not scan the base every tick.
+    b.dumpTimer -= delta;
+    if (b.dumpTimer > 0) return;
+    b.dumpTimer = 30;
+    int step = d.size / 2 + 1;
+    int x = b.tx + d4x[b.rotation] * step, y = b.ty + d4y[b.rotation] * step;
+    if (solid(x, y) || (!kUnits[d.factoryUnit].flying && isDeep(x, y))) return;
+    int capacity = 0, deployed = 0;
+    for (const Building& core : builds) {
+        if (core.alive && !core.constructing && core.team == b.team) capacity += core.def().unitCapModifier;
+    }
+    for (const Unit& u : units) {
+        if (u.alive && u.team == b.team && u.type == d.factoryUnit) deployed++;
+    }
+    if (deployed >= capacity) return;
+    int id = spawnUnit(d.factoryUnit, b.team, x * tilesize, y * tilesize);
+    if (id < 0) return;
+    units[id].rotation = 90.f * b.rotation;
+    units[id].rallyTile = b.rallyTile;
+    b.payloadReady = false;
+}
+
 void Game::updateBuilding(int32_t idx, float delta) {
     Building& b = builds[idx];
     if (!b.alive || b.constructing) return;
@@ -785,6 +828,7 @@ void Game::updateBuilding(int32_t idx, float delta) {
         case BType::Junction: updateJunction(*this, b, delta); break;
         case BType::Router: updateRouter(*this, b, delta); break;
         case BType::Bridge: updateBridge(*this, b, delta); break;
+        case BType::UnitFactory: updateFactory(b, delta); break;
         case BType::Drill: updateDrill(*this, b, delta); break;
         case BType::Crafter: updateCrafter(*this, b, delta); break;
         case BType::Separator: updateSeparator(*this, b, delta); break;
@@ -912,6 +956,7 @@ void Game::updatePower(float delta) {
         if (d.powerProduction > 0) produced[b.graph] += d.powerProduction * b.productionEfficiency * delta;
         if (d.powerUse > 0) {
             bool should = true;
+            if (d.type == BType::UnitFactory) should = factorySupplied(b);
             if (d.type == BType::Pump) should = b.liquidAmount < d.liquidCapacity - 0.01f;  // Pump.shouldConsume
             if (d.type == BType::Drill) should = b.dominantItems > 0 && b.items.total < d.itemCapacity;
             if (d.type == BType::Separator) should = b.liquid == d.consumeLiquid && b.liquidAmount > 0.0001f;
@@ -1087,6 +1132,10 @@ StatusInfo Game::status(const Building& b) const {
                 return {Status::NoInput, Reason::MissingLiquid, d.consumeLiquid, 0};
             if (d.powerUse > 0 && b.powerStatus <= 0.001f) return {Status::NoInput, (!gs || gs->members <= 1) ? Reason::Unpowered : Reason::NoPower, -1, 0};
             return s;
+        case BType::UnitFactory:
+            if (b.payloadReady) return {Status::NoOutput, Reason::AwaitDeployment, -1, 0};
+            if (!b.factorySelected) return {Status::NoInput, Reason::NoPlan, -1, 0};
+            [[fallthrough]];
         case BType::Crafter: {
             if (d.output.item >= 0 && b.items.amount[d.output.item] + d.output.amount > d.itemCapacity)
                 return {Status::NoOutput, Reason::OutputFull, d.output.item, 0};

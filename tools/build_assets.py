@@ -73,6 +73,7 @@ BUILDABLE = {
     "copperWall": "Wall", "copperWallLarge": "Wall",
     "titaniumWall": "Wall", "titaniumWallLarge": "Wall",
     "scrapWall": "Wall", "scrapWallLarge": "Wall", "scrapWallHuge": "Wall",
+    "groundFactory": "UnitFactory", "airFactory": "UnitFactory",
     "coreShard": "Core", "coreFoundation": "Core",
     "container": "Storage", "vault": "Storage",
 }
@@ -433,6 +434,14 @@ def collect_blocks(up, used_env_names):
             m = re.match(r"shoot\.(\w+)\s*=\s*(.+)$", st)
             if m:
                 b.setdefault("shoot", {})[m.group(1)] = jc.evaluate(m.group(2), {})
+        if btype == "UnitFactory":
+            # Import the first supported UnitPlan from the pinned Blocks.java.
+            plan = re.search(r"new UnitPlan\(UnitTypes\.(\w+),\s*([^,]+),\s*(with\([^)]*\))\)", d.body)
+            if not plan or plan[1] not in UNITS:
+                raise ValueError("Missing supported UnitPlan for " + d.name)
+            b["factory_unit"] = plan[1]
+            vals["craftTime"] = jc.evaluate(plan[2], {})
+            b["consumes"] = parse_with(up, plan[3], {}, items)
         if "limit_range" in b:
             rng = vals.get("range", 80)
             for _, bl in b["ammo"]:
@@ -804,6 +813,11 @@ def assign_sprites(up, sp, blocks, items, units):
                     b["spr_extra"] = k
                 sp.add_derived(src + "-bothalf", src, lambda im: im.crop((im.width // 2, 0, im.width, im.height)))
             continue
+        if t == "UnitFactory":
+            b["spr"] = sp.add(n)
+            b["spr_rot"] = sp.add("factory-out-%d" % b["vals"]["size"])
+            b["spr_top"] = sp.add("factory-top-%d" % b["vals"]["size"])
+            continue
         if t == "StackConveyor":
             # StackConveyor: regions[state] (@-0..2), edge, stack; sliced(regions[0]) for the end joints
             b["spr_var"] = sp.add(n + "-0")
@@ -989,6 +1003,8 @@ def icon_layers(up, b):
     """Block.icons() of the upstream classes, as (sprite, outline, tint) layers."""
     n, t = b["name"], b["type"]
     size = int(b["vals"].get("size", 1) or 1)
+    if t == "UnitFactory":
+        return [(n, False, None), ("factory-out-%d" % size, False, None), ("factory-top-%d" % size, False, None)]
     if t == "Drill":                        # Drill.icons(): region, rotator, top
         return [(n, False, None), (n + "-rotator", False, None), (n + "-top", False, None)]
     if t in TURRETS:                        # DrawTurret.icons(): base, preview, (top)
@@ -1132,7 +1148,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
                   "{%s}, %d, {%s}, %d, {%d, %d}, %s, %s, %s, "
                   "%d, %d, %d, %d, %d, %d, %d, %d, %d, %d, %s, "
                   "%s, %s, %d, %s, %s, %s, %s, %s, %s, %d, "
-                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s},") % (
+                  "%s, %s, %s, %s, %s, %d, %d, %d, %d, {%s}, %d, %d, %d, %s, %d, %s, %s, %s, %s, %d, %d},") % (
             b["name"], b["type"], cat_i, size, flag("solid"), flag("rotate"), buildable,
             cfloat(health), cfloat(build_cost), int(num("itemCapacity", 10)),
             req_s, len(reqs[:4]), cons_s, len(b["consumes"][:3]),
@@ -1153,6 +1169,7 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             liquid_cols(b, num, flag), VARIANT.get(b["field"], 0),
             cfloat(num("liquidBoostIntensity", 1.6) if b.get("boost") else 0),
             extra_cols(b, num), attr_cols(b, num), defense_cols(b, num, flag, st_ids),
+            unit_ids.get(b.get("factory_unit"), -1), int(num("unitCapModifier")),
         ))
         b["tier"] = int(num("tier"))
     c.append("};")

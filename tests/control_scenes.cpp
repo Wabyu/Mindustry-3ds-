@@ -330,6 +330,37 @@ int main(int argc, char** argv) {
             record(app, n);
         }
     }
+    // Exercise the touch palette through the same controls used on the console.
+    {
+        App factoryApp;
+        factoryApp.init();
+        factoryApp.screen = Screen::Game;
+        Game& g = factoryApp.game;
+        emptyMap(g, 32, 32, B_stone);
+        g.addBuilding(B_core_shard, 4, 4, TeamSharded, 0);
+        int id = g.addBuilding(B_ground_factory, 12, 12, TeamSharded, 0);
+        int ally = g.spawnUnit(U_dagger, TeamSharded, 8 * tilesize, 8 * tilesize);
+        int other = g.spawnUnit(U_flare, TeamSharded, 8 * tilesize, 8 * tilesize);
+        factoryApp.camX = factoryApp.camY = 12 * tilesize;
+        factoryApp.cursorDX = factoryApp.cursorDY = 0;
+        factoryApp.category = CatUnits;
+        platform::Input confirm;
+        confirm.down = confirm.held = platform::KA;
+        factoryApp.frame(confirm, 1);
+        if (factoryApp.configuring != id) return 1;
+        platform::Input touch;
+        touch.touchStart = true; touch.touchX = 64; touch.touchY = 104;
+        factoryApp.frame(touch, 1);
+        if (!g.builds[id].factorySelected) return 1;
+        touch.touchX = 230;
+        factoryApp.frame(touch, 1);
+        record(factoryApp, "unit_factory_commands");
+        factoryApp.cursorDX = 4;
+        factoryApp.frame(confirm, 1);
+        int target = 12 * g.width + 16;
+        if (g.builds[id].rallyTile != target || g.units[ally].rallyTile != target || g.units[other].rallyTile != -1)
+            return 1;
+    }
     std::printf("scenes written to %s\n", outDir.c_str());
     return 0;
 }

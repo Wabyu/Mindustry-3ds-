@@ -642,6 +642,13 @@ bool Game::acceptItem(Building& b, Building& source, int item) {
             // end of a bridge chain: only accept from bridges linked into it
             return source.def().type == BType::Bridge && source.link == b.ty * width + b.tx;
         }
+        case BType::UnitFactory:
+            if (!b.factorySelected || source.team != b.team) return false;
+            for (int i = 0; i < d.nconsumes; i++) {
+                const Stack& cost = d.consumes[i];
+                if (cost.item == item) return b.items.amount[item] < 2 * cost.amount;
+            }
+            return false;
         case BType::Crafter: case BType::Reactor:
             return consumesItem(d, item) && b.items.amount[item] < d.itemCapacity;
         case BType::ConsumeGen:

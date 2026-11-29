@@ -24,4 +24,6 @@ Outils : `sh tools/build_docker.sh cia` (assets sur l'hôte, compilation ARM dan
 
 **Sauvegarde.** Le format 5 mémorise le plan, son avancement, l’unité en attente et les ordres de ralliement. Le chargeur accepte aussi les formats 1 à 4.
 
+**Interfaces à retravailler (demande du 29/11/2026).** Reprendre les interfaces (palette, fiches de blocs, grilles de configuration, menus, pause) pour qu'elles collent à Mindustry d'origine (disposition, aspect, menus) tout en restant pratiques sur 3DS XL : deux écrans, tactile, croix et boutons. Valider avec l'utilisateur avant les gros changements de disposition.
+
 Suite : fin du lot 5 (schémas, minimap, catalogue), puis lot 6 (progression).

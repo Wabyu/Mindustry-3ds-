@@ -908,6 +908,21 @@ def icon_layers(up, b):
         return [(n, False, None), (n + "-team", False, SHARDED)]
     if t == "Battery":                      # DrawMulti(DrawDefault, DrawPower, DrawRegion("-top"))
         return [(n, False, None), (n + "-top", False, None)]
+    if b.get("drawers"):                    # DrawMulti.icons(): each drawer's icons, in drawer order
+        layers = []
+        for dr in b["drawers"]:
+            m = re.match(r"new (\w+)\((.*?)\)", dr.strip(), re.S)
+            if not m:
+                continue
+            if m.group(1) == "DrawDefault":
+                layers.append((n, False, None))
+            elif m.group(1) == "DrawRegion":
+                suf = re.match(r'\s*"([^"]*)"', m.group(2))
+                if suf and up.sprite(n + suf.group(1)):
+                    layers.append((n + suf.group(1), False, None))
+            # DrawLiquidTile / DrawLiquidRegion / DrawWarmupRegion / DrawFlame: no icon layer
+        if layers:
+            return layers
     if b.get("draw_regions"):               # DrawMulti icons: DrawDefault + every DrawRegion
         return [(n, False, None)] + [(n + suf, False, None) for suf in b["draw_regions"]]
     return [(n, False, None)]               # DrawDefault / Block.icons(): region

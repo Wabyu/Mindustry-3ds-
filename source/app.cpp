@@ -819,7 +819,12 @@ void App::drawInspect(const Building& b) {
         }
         detail = detail.empty() ? line : line + "   " + detail;
     }
-    if (!detail.empty()) gfx::text(42, 196, 0.36f, kGray, detail.c_str());
+    if (!detail.empty()) {
+        // shrink long detail lines to the panel width (42..316 px) instead of letting them run off screen
+        float scale = 0.36f, w = gfx::textWidth(detail.c_str(), scale);
+        if (w > 274.f) scale = std::fmax(0.26f, scale * 274.f / w);
+        gfx::text(42, 196, scale, kGray, detail.c_str());
+    }
     // contents (items held), right aligned, 16 px icons
     float x = 316;
     for (int i = ITEM_COUNT - 1; i >= 0 && d.type != BType::Core && d.type != BType::Conveyor; i--) {
@@ -1195,7 +1200,7 @@ void App::drawBottom() {
         gfx::text(160, 18, 0.7f, kAccent, lang.ui("paused").c_str(), 1);
         // measured on this console: frames per second, CPU time of the simulation and of the draw calls
         std::snprintf(buf, sizeof buf, "%.1f FPS   sim %.1f ms   %s %.1f ms", perf.fps, perf.simMs, lang.ui("drawcpu").c_str(), perf.drawMs);
-        gfx::text(160, 48, 0.4f, kGray, buf, 1);
+        gfx::text(160, 40, 0.38f, kGray, buf, 1);
         for (int i = 0; i < 3; i++) {
             float y = 70 + i * 44;
             gfx::rect(30, y, 260, 38, i == pauseIndex ? kPanelLight : kPanel);
@@ -1204,7 +1209,7 @@ void App::drawBottom() {
         }
         if (autosaveMinutes) std::snprintf(buf, sizeof buf, "%s %u min", lang.ui("autosave").c_str(), autosaveMinutes);
         else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("autosave").c_str(), lang.ui("off").c_str());
-        gfx::text(160, 60, 0.4f, kGray, buf, 1);
+        gfx::text(160, 54, 0.38f, kGray, buf, 1);
         std::snprintf(buf, sizeof buf, "L   -       BGM  %u%%       +   R", musicVolume);
         gfx::text(160, 209, 0.5f, kAccent, buf, 1);
         return;

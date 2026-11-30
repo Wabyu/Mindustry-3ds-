@@ -383,7 +383,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     }
     if (keepCore) {  // CoreBlock.placeBegan: the upgraded core keeps the items, up to its capacity
         for (int i = 0; i < ITEM_COUNT; i++)
-            if (prevCoreItems.amount[i]) b.items.add(i, std::min(prevCoreItems.amount[i], kBlocks[block].itemCapacity));
+            if (prevCoreItems.amount[i]) b.items.add(i, std::min((int)prevCoreItems.amount[i], kBlocks[block].itemCapacity));
     }
     if (keepConveyor && kBlocks[block].type == BType::StackConveyor) {
         // StackConveyorBuild.overwrote: handleStack(first item, its amount)

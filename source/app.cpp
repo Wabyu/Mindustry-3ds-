@@ -302,7 +302,7 @@ void App::startSector(int s, bool resume) {
     if (c && !ok) {  // new sector: the cargo of captured sectors lands with the core (launch loadout)
         int total = 0;
         for (int i = 0; i < ITEM_COUNT; i++) {
-            int n = std::min(cargo[i], std::max(0, c->def().itemCapacity - c->items.amount[i]));
+            int n = std::min(cargo[i], std::max(0, c->def().itemCapacity - (int)c->items.amount[i]));
             if (n > 0) { c->items.add(i, n); cargo[i] -= n; total += n; }
         }
         if (total > 0) saveCampaign();
@@ -833,7 +833,7 @@ void App::updateGame(const Input& in, float delta) {
         captured[game.sector] = true;
         // cargo: what the captured sector's core holds is launched to the next sector (bank, capped per item)
         if (Building* core = game.core(TeamSharded))
-            for (int i = 0; i < ITEM_COUNT; i++) cargo[i] = std::min(cargo[i] + core->items.amount[i], 4000);
+            for (int i = 0; i < ITEM_COUNT; i++) cargo[i] = std::min(cargo[i] + (int)core->items.amount[i], 4000);
         saveCampaign();
         std::remove(dataPath(std::string("sector-") + kSectors[game.sector].name + ".sav").c_str());
         hasSave[game.sector] = false;

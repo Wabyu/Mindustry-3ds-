@@ -26,57 +26,93 @@ int32_t Game::spawnUnit(int16_t type, uint8_t team, float x, float y) {
 
 // ---------------------------------------------------------------- pathfinding
 // Pathfinder.costGround for the wave team; Dijkstra from the player cores.
-void Game::updateFlowField() {
+// tile traversal cost for Pathfinder.costGround (-1: impassable)
+static int groundCost(Game& g, size_t i) {
+    Tile& t = g.tiles[i];
+    int x = (int)(i % g.width), y = (int)(i / g.width);
+    if (kBlocks[t.floor].isDeep || (t.env && kBlocks[t.env].type == BType::StaticWall)) return -1;
+    int c = 1;
+    if (t.build >= 0) {
+        Building& b = g.builds[t.build];
+        if (b.team == TeamCrux && b.def().solid) return -1;             // own team solid
+        if (b.team == TeamDerelict && b.def().solid) return -1;         // derelict solid
+        c += std::min((int)(b.health / 40), 80) * 5 / 100 + (b.def().solid ? 70 : 0);
+    }
+    for (int k = 0; k < 4; k++) {
+        int nx = x + d8x[k], ny = y + d8y[k];
+        if (nx < 0 || ny < 0 || nx >= g.width || ny >= g.height) continue;
+        Tile& o = g.tiles[ny * g.width + nx];
+        if (o.env && kBlocks[o.env].type == BType::StaticWall) { c += 2; break; }
+    }
+    if (kBlocks[t.floor].isLiquid) c += 6;
+    return c;
+}
+
+// one bounded slice of the field rebuild: costs (phase 0), then Dijkstra from the cores (phase 1)
+bool Game::stepFlowField(int budget) {
+    FlowJob& j = flowJob;
     size_t n = (size_t)width * height;
-    flowCost.assign(n, -1);
-    std::vector<int32_t> cost(n, -1);
-    for (size_t i = 0; i < n; i++) {
-        Tile& t = tiles[i];
-        int x = (int)(i % width), y = (int)(i / width);
-        bool deep = kBlocks[t.floor].isDeep;
-        bool wall = t.env && kBlocks[t.env].type == BType::StaticWall;
-        int c = -1;
-        if (!deep && !wall) {
-            c = 1;
-            if (t.build >= 0) {
-                Building& b = builds[t.build];
-                if (b.team == TeamCrux && b.def().solid) c = -1;             // own team solid
-                else if (b.team == TeamDerelict && b.def().solid) c = -1;     // derelict solid
-                else c += std::min((int)(b.health / 40), 80) * 5 / 100 + (b.def().solid ? 70 : 0);
-            }
-            if (c > 0) {
-                for (int k = 0; k < 4; k++) {
-                    int nx = x + d8x[k], ny = y + d8y[k];
-                    if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-                    Tile& o = tiles[ny * width + nx];
-                    if (o.env && kBlocks[o.env].type == BType::StaticWall) { c += 2; break; }
+    auto cmp = [](const std::pair<int32_t, int32_t>& a, const std::pair<int32_t, int32_t>& b) { return a > b; };
+    if (!j.active) {
+        j.active = true; j.phase = 0; j.next = 0;
+        j.cost.assign(n, -1); j.dist.assign(n, -1); j.heap.clear();
+    }
+    if (j.phase == 0) {
+        size_t end = std::min(n, j.next + (size_t)budget);
+        for (; j.next < end; j.next++) j.cost[j.next] = groundCost(*this, j.next);
+        if (j.next < n) return false;
+        for (auto& b : builds) {
+            if (!b.alive || b.team != TeamSharded || b.def().type != BType::Core) continue;
+            int x0, y0, x1, y1;
+            linkedTiles(b.block, b.tx, b.ty, x0, y0, x1, y1);
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++) {
+                    int i = y * width + x;
+                    j.dist[i] = 0; j.heap.push_back({0, i}); std::push_heap(j.heap.begin(), j.heap.end(), cmp);
                 }
-                if (kBlocks[t.floor].isLiquid) c += 6;
-            }
         }
-        cost[i] = c;
+        j.phase = 1;
+        return false;
     }
-    using Node = std::pair<int32_t, int32_t>;
-    std::priority_queue<Node, std::vector<Node>, std::greater<Node>> q;
-    for (auto& b : builds) {
-        if (!b.alive || b.team != TeamSharded || b.def().type != BType::Core) continue;
-        int x0, y0, x1, y1;
-        linkedTiles(b.block, b.tx, b.ty, x0, y0, x1, y1);
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++) { int i = y * width + x; flowCost[i] = 0; q.push({0, i}); }
-    }
-    while (!q.empty()) {
-        auto [d, i] = q.top(); q.pop();
-        if (d > flowCost[i]) continue;
+    for (int steps = 0; steps < budget && !j.heap.empty(); steps++) {
+        std::pop_heap(j.heap.begin(), j.heap.end(), cmp);
+        auto [d, i] = j.heap.back(); j.heap.pop_back();
+        if (d > j.dist[i]) continue;
         int x = i % width, y = i / width;
         for (int k = 0; k < 4; k++) {
             int nx = x + d8x[k], ny = y + d8y[k];
             if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-            int j = ny * width + nx;
-            if (cost[j] < 0) continue;
-            int nd = d + cost[j];
-            if (flowCost[j] < 0 || nd < flowCost[j]) { flowCost[j] = nd; q.push({nd, j}); }
+            int q = ny * width + nx;
+            if (j.cost[q] < 0) continue;
+            int nd = d + j.cost[q];
+            if (j.dist[q] < 0 || nd < j.dist[q]) { j.dist[q] = nd; j.heap.push_back({nd, q}); std::push_heap(j.heap.begin(), j.heap.end(), cmp); }
         }
+    }
+    if (!j.heap.empty()) return false;
+    flowCost.swap(j.dist);
+    j.active = false;
+    j.cost.clear(); j.cost.shrink_to_fit(); j.dist.clear(); j.dist.shrink_to_fit();
+    std::vector<std::pair<int32_t, int32_t>>().swap(j.heap);
+    return true;
+}
+
+void Game::updateFlowField() {
+    flowJob.active = false;
+    while (!stepFlowField(1 << 30)) {}
+}
+
+// ---------------------------------------------------------------- unit grid
+void Game::buildUnitGrid() {
+    unitGridW = width * (int)tilesize / 32 + 1; unitGridH = height * (int)tilesize / 32 + 1;
+    unitGridHead.assign((size_t)unitGridW * unitGridH, -1);
+    unitGridNext.assign(units.size(), -1);
+    for (size_t i = 0; i < units.size(); i++) {
+        const Unit& u = units[i];
+        if (!u.alive) continue;
+        int cx = std::clamp((int)(u.x / 32.f), 0, unitGridW - 1), cy = std::clamp((int)(u.y / 32.f), 0, unitGridH - 1);
+        int c = cy * unitGridW + cx;
+        unitGridNext[i] = unitGridHead[c];
+        unitGridHead[c] = (int32_t)i;
     }
 }
 
@@ -158,6 +194,7 @@ static void splash(Game& g, const Bullet& b) {
 
 void Game::updateBullets(float delta) {
     updatingBullets = true;
+    buildUnitGrid();
     for (auto& b : bullets) {
         if (!b.alive) continue;
         const BulletDef& d = b.def;
@@ -198,7 +235,12 @@ void Game::updateBullets(float delta) {
             if (hit) { splash(*this, b); bulletHit(b, b.x, b.y); b.alive = false; continue; }
         }
         // BulletComp.collision: hit(), damage + status, removed unless pierce (Bullet.collided)
-        for (size_t i = 0; i < units.size() && !hit; i++) {
+        // candidates from the unit grid (largest hitbox 10 + bullet hitSize), in index order
+        int32_t cand[64]; int nc = 0;
+        forUnitsNear(b.x, b.y, 16.f + d.hitSize, [&](int32_t k) { if (nc < 64) cand[nc++] = k; });
+        std::sort(cand, cand + nc);
+        for (int ci = 0; ci < nc && !hit; ci++) {
+            size_t i = (size_t)cand[ci];
             Unit& u = units[i];
             if (!u.alive || u.team == b.team) continue;
             bool fly = u.def().flying;
@@ -516,11 +558,17 @@ void Game::updateUnits(float delta) {
             }
         }
     }
-    // separation (unit physics, same layer only)
+    // separation (unit physics, same layer only): neighbours from the unit grid, pairs i < j in index order
+    buildUnitGrid();
+    int32_t near[64];
     for (size_t i = 0; i < units.size(); i++) {
         Unit& a = units[i];
         if (!a.alive) continue;
-        for (size_t j = i + 1; j < units.size(); j++) {
+        int nn = 0;
+        forUnitsNear(a.x, a.y, a.def().hitSize + 12.f, [&](int32_t j) { if (j > (int32_t)i && nn < 64) near[nn++] = j; });
+        std::sort(near, near + nn);
+        for (int k = 0; k < nn; k++) {
+            size_t j = (size_t)near[k];
             Unit& b = units[j];
             if (!b.alive || a.def().flying != b.def().flying) continue;
             bool alliedGround = a.team == TeamSharded && b.team == TeamSharded && !a.def().flying;

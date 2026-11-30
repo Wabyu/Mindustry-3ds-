@@ -337,12 +337,28 @@ bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t t
 }
 
 Building* Game::core(uint8_t team) {
-    for (auto& b : builds) if (b.alive && b.team == team && b.def().type == BType::Core && !b.constructing) return &b;
+    if (coresDirty) {
+        coreCache.clear();
+        for (auto& b : builds) if (b.alive && b.def().type == BType::Core) coreCache.push_back(b.id);
+        coresDirty = false;
+    }
+    for (int32_t ci : coreCache) {
+        if (ci < 0 || ci >= (int32_t)builds.size()) continue;
+        Building& b = builds[ci];
+        if (b.alive && b.team == team && b.def().type == BType::Core && !b.constructing) return &b;
+    }
     return nullptr;
 }
 Building* Game::closestCore(uint8_t team, float x, float y) {
     Building* best = nullptr; float bd = 1e30f;
-    for (auto& b : builds) {
+    if (coresDirty) {
+        coreCache.clear();
+        for (auto& b : builds) if (b.alive && b.def().type == BType::Core) coreCache.push_back(b.id);
+        coresDirty = false;
+    }
+    for (int32_t ci : coreCache) {
+        if (ci < 0 || ci >= (int32_t)builds.size()) continue;
+        Building& b = builds[ci];
         if (!b.alive || b.team != team || b.def().type != BType::Core || b.constructing) continue;
         float dx = b.tx * tilesize - x, dy = b.ty * tilesize - y, d2 = dx * dx + dy * dy;
         if (d2 < bd) { bd = d2; best = &b; }
@@ -378,6 +394,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     b.alive = true; b.id = idx; b.block = block; b.team = team; b.rotation = rotation & 3;
     b.tx = tx; b.ty = ty;
     b.health = kBlocks[block].health;
+    coresDirty = true;
     if (kBlocks[block].type == BType::Junction) {
         for (int i = 0; i < 4; i++) { b.jitem[i].clear(); b.jtime[i].clear(); }
     }
@@ -412,6 +429,7 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
 void Game::removeBuilding(int32_t idx, bool destroyed) {
     Building& b = builds[idx];
     if (!b.alive) return;
+    coresDirty = true;
     int x0, y0, x1, y1;
     linkedTiles(b.block, b.tx, b.ty, x0, y0, x1, y1);
     for (int y = y0; y <= y1; y++)

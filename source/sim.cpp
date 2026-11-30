@@ -24,7 +24,7 @@ static void updateConveyor(Game& g, Building& b, float delta) {
     // Conveyor.ConveyorBuild.updateTile
     b.minitem = 1.f;
     b.mid = 0;
-    if (b.len == 0) { b.clogHeat = 0; return; }
+    if (b.len == 0) { b.clogHeat = 0; b.sleeping = true; return; }  // sleep(): woken by handleItem / proximity
     Building* nextc = (b.next >= 0 && g.builds[b.next].alive) ? &g.builds[b.next] : nullptr;
     bool aligned = b.aligned && nextc && nextc->def().type == BType::Conveyor;
     float nextMax = aligned ? 1.f - std::fmax(0.4f - nextc->minitem, 0.f) : 1.f;
@@ -1269,18 +1269,38 @@ void Game::update(float delta) {
         }
     }
 
+    uint64_t p0 = profileClock ? profileClock() : 0;
     updatePower(delta);
-    for (size_t i = 0; i < builds.size(); i++) updateBuilding((int32_t)i, delta);
+    uint64_t p1 = profileClock ? profileClock() : 0;
+    for (size_t i = 0; i < builds.size(); i++) {
+        const Building& b = builds[i];
+        if (b.sleeping && b.alive && b.len == 0 && b.def().type == BType::Conveyor) continue;  // Building.sleep()
+        updateBuilding((int32_t)i, delta);
+    }
+    uint64_t p2 = profileClock ? profileClock() : 0;
     flowTimer -= delta;
-    if (flowDirty && flowTimer <= 0) { updateFlowField(); flowDirty = false; flowTimer = 90; }
+    if (flowCost.empty()) { updateFlowField(); flowDirty = false; }       // first field: at once (map start)
+    else if (flowJob.active || (flowDirty && flowTimer <= 0)) {
+        if (!flowJob.active) { flowDirty = false; flowTimer = 90; }       // changes during the job restart later
+        stepFlowField(4096);                                             // ~1-2 ms per tick on the ARM11
+    }
+    uint64_t p3 = profileClock ? profileClock() : 0;
     updateUnits(delta);
+    uint64_t p4 = profileClock ? profileClock() : 0;
     updateBullets(delta);
+    uint64_t p5 = profileClock ? profileClock() : 0;
     if (!fires.empty()) updateFires(delta);
     for (auto& bo : bolts) bo.time += delta;
     bolts.erase(std::remove_if(bolts.begin(), bolts.end(), [](const Bolt& b) { return b.time >= b.life; }), bolts.end());
     for (auto& e : effects) e.time += delta;
     effects.erase(std::remove_if(effects.begin(), effects.end(), [](const Effect& e) { return e.time >= e.life; }), effects.end());
 
+    if (profileClock) {  // power, buildings, flow field, units, bullets, fires + effects
+        uint64_t p6 = profileClock();
+        profile[0] += p1 - p0; profile[1] += p2 - p1; profile[2] += p3 - p2;
+        profile[3] += p4 - p3; profile[4] += p5 - p4; profile[5] += p6 - p5;
+        profileTicks++;
+    }
     // Logic.checkGameState
     if (!core(TeamSharded)) state = GameState::Lost;
     else if (winWave > 0 && wave >= winWave && enemies() == 0) state = GameState::Won;

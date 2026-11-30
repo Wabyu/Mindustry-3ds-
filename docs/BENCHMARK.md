@@ -43,3 +43,21 @@ Un programme Homebrew distinct du jeu, construit depuis les mêmes sources et la
 - `make bench` dans le conteneur devkitARM, ou `sh tools/build_docker.sh cia bench`.
 - La CI GitHub produit l'artefact `mindustry-3ds-bench` à chaque push.
 - Vérification sans console : `sh tests/bench_host.sh` exécute tout le déroulé sur PC, avec une imitation minimale de libctru (`tests/benchshim/`). Les temps PC ne disent rien de la console ; ce mode sert seulement à attraper les plantages.
+
+## Résultats sur console
+### Old 3DS XL, 30/11/2026, v1 (`docs/bench/2026-11-30_old3dsxl_v1.txt`)
+- **Tests** : 260 réussis, 0 échec sur l'ARM11 (23 s) : la simulation donne les mêmes résultats sur la console que sur PC.
+- **60 FPS** : menu, Ground Zero, carte générée (avec ou sans minimap), écrans d'interface. GPU de 2 à 4 ms par image.
+- **30 FPS** : base de 2311 bâtiments (simulation 7,3 ms par tick).
+- **33 FPS** : 140 unités (simulation 13 ms en moyenne, 32 ms au pire).
+- **Combat** : pics à 20 ms.
+- **Calcul des chemins** : 140 ms sur les cartes de 300 × 300, refait à chaque pose ou destruction d'un bloc solide, d'où un à-coup visible.
+- **Mémoire** : 1,8 Mo de tas au pic. Le « free app 0 KiB » vient du Homebrew Launcher, qui donne toute la région au tas.
+- **Défaut de la v1 du benchmark** : son « draw CPU » incluait l'attente de synchronisation verticale (`C3D_FRAME_SYNCDRAW`). La v2 sépare le dessin réel de l'attente.
+
+### Corrections qui en découlent (à vérifier avec la v2)
+- Calcul des chemins **incrémental** : 4096 cases par tick, et les unités gardent l'ancien champ jusqu'à ce que le nouveau soit prêt. Plus d'à-coup à la pose d'un mur. Le premier calcul, au chargement de la carte, reste fait d'un bloc.
+- **Grille spatiale des unités** (cases de 32 unités monde) : séparation et collisions projectile/unité ne comparent plus que les voisins, et dans le même ordre qu'avant (mêmes résultats aux tests).
+- **Noyaux en cache** : `core()` et `closestCore()`, appelés par unité et par tick, ne parcourent plus tous les bâtiments.
+- **Convoyeurs endormis** (`ConveyorBuild` → `sleep()`, comme v146) : un tapis vide n'est plus visité à chaque tick ; il se réveille quand un objet arrive ou quand un voisin change.
+- Le benchmark v2 détaille la simulation par phase : énergie, bâtiments, chemins, unités, projectiles, feux et effets.

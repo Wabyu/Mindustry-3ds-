@@ -1,0 +1,57 @@
+Mindustry 3DS benchmark  -  Old 3DS XL (ARM11 268 MHz)
+[mem] free app 0 KiB, linear 25657 KiB, VRAM 5131 KiB, heap in use 247 KiB
+[audio] NDSP ok (dspfirm.cdc present)
+[mem] after App init: heap in use 303 KiB
+[tests] 260 PASS, 0 FAIL, code 0, 23.0 s (detail: bench/tests.txt)
+[map] groundZero         256x256 ok  read 47.8 ms  load 31.6 ms  flow field 39.8 ms  (56 buildings)
+[map] frozenForest       200x200 ok  read 34.5 ms  load 18.4 ms  flow field 50.0 ms  (18 buildings)
+[map] craters            256x256 ok  read 47.6 ms  load 32.4 ms  flow field 51.2 ms  (63 buildings)
+[map] ruinousShores      300x300 ok  read 61.0 ms  load 56.5 ms  flow field 141.0 ms  (362 buildings)
+[map] stainedMountains   300x300 ok  read 59.5 ms  load 40.0 ms  flow field 142.6 ms  (25 buildings)
+[save] 43739 bytes  serialize 8.5 ms  write SD 73.2 ms ok  read SD 21.5 ms ok  load 4.6 ms ok
+[scene] Menu principal
+  FPS 59.8  frame avg 16.7 / p95 17.3 / max 18.1 ms  (>16.7 ms: 2%, >33 ms: 0%)
+  sim avg 0.04 / max 0.07 ms   draw CPU avg 16.06 / max 17.42 ms   GPU avg 3.28 ms
+  0 buildings, 0 units, 0 bullets, 0 fires   heap max 309 KiB
+[scene] Ground Zero (carte officielle, debut)
+  FPS 59.8  frame avg 16.7 / p95 18.0 / max 18.6 ms  (>16.7 ms: 15%, >33 ms: 0%)
+  sim avg 0.53 / max 0.62 ms   draw CPU avg 15.43 / max 17.29 ms   GPU avg 3.37 ms
+  56 buildings, 1 units, 0 bullets, 0 fires   heap max 1767 KiB
+[scene] Base industrielle (2311 batiments, tapis pleins)
+  FPS 29.9  frame avg 33.4 / p95 34.8 / max 35.6 ms  (>16.7 ms: 100%, >33 ms: 23%)
+  sim avg 7.31 / max 8.27 ms   draw CPU avg 25.30 / max 27.52 ms   GPU avg 3.80 ms
+  2311 buildings, 0 units, 0 bullets, 0 fires   heap max 1863 KiB
+[scene] Combat (lasers, eclairs, bouclier, feux, ~50 ennemis)
+  FPS 56.4  frame avg 17.7 / p95 33.2 / max 34.0 ms  (>16.7 ms: 6%, >33 ms: 0%)
+  sim avg 6.67 / max 20.43 ms   draw CPU avg 10.20 / max 18.15 ms   GPU avg 3.13 ms
+  47 buildings, 45 units, 157 bullets, 0 fires   heap max 484 KiB
+[scene] Unites (140 unites, combat sol et air)
+  FPS 32.7  frame avg 30.6 / p95 34.3 / max 50.4 ms  (>16.7 ms: 81%, >33 ms: 11%)
+  sim avg 13.08 / max 32.41 ms   draw CPU avg 16.73 / max 22.88 ms   GPU avg 2.90 ms
+  1 buildings, 56 units, 123 bullets, 0 fires   heap max 534 KiB
+[scene] Carte generee (survie)
+  FPS 59.8  frame avg 16.7 / p95 17.8 / max 18.5 ms  (>16.7 ms: 14%, >33 ms: 0%)
+  sim avg 0.33 / max 0.38 ms   draw CPU avg 15.72 / max 17.41 ms   GPU avg 3.20 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 424 KiB
+[scene] Carte generee + minimap ouverte
+  FPS 59.8  frame avg 16.7 / p95 18.3 / max 19.3 ms  (>16.7 ms: 16%, >33 ms: 0%)
+  sim avg 0.39 / max 4.47 ms   draw CPU avg 15.61 / max 18.25 ms   GPU avg 4.13 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 449 KiB
+[scene] Interface : base de donnees (texte)
+  FPS 59.8  frame avg 16.7 / p95 17.1 / max 17.4 ms  (>16.7 ms: 0%, >33 ms: 0%)
+  sim avg 0.00 / max 0.04 ms   draw CPU avg 15.98 / max 16.65 ms   GPU avg 2.12 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 445 KiB
+[scene] Interface : arbre technologique
+  FPS 59.8  frame avg 16.7 / p95 17.0 / max 17.1 ms  (>16.7 ms: 0%, >33 ms: 0%)
+  sim avg 0.00 / max 0.05 ms   draw CPU avg 16.00 / max 16.39 ms   GPU avg 2.01 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 446 KiB
+[scene] Interface : menu pause
+  FPS 59.8  frame avg 16.7 / p95 17.9 / max 18.4 ms  (>16.7 ms: 18%, >33 ms: 0%)
+  sim avg 0.00 / max 0.04 ms   draw CPU avg 16.05 / max 17.73 ms   GPU avg 3.72 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 444 KiB
+[scene] Interface : menu des secteurs
+  FPS 59.8  frame avg 16.7 / p95 17.4 / max 18.1 ms  (>16.7 ms: 4%, >33 ms: 0%)
+  sim avg 0.00 / max 0.05 ms   draw CPU avg 16.02 / max 17.36 ms   GPU avg 3.28 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 444 KiB
+[mem] end: heap in use 443 KiB, free app 0 KiB, linear 25657 KiB
+[total] 123.7 s

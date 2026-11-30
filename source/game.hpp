@@ -1,6 +1,7 @@
 // Native simulation of a subset of Mindustry, ported from upstream Java logic.
 // Platform independent: compiled for the 3DS and for host tests.
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cmath>
 #include <string>
@@ -308,7 +309,31 @@ public:
     void damageBuilding(int32_t idx, float amount);
     void damageUnit(int32_t idx, float amount);
     void createBullet(const BulletDef& def, uint8_t team, float x, float y, float angle, int32_t owner, float aimX = 0, float aimY = 0);
-    void updateFlowField();
+    void updateFlowField();                // whole field at once (map load, tests)
+    // incremental rebuild (Pathfinder runs on a thread upstream): a few thousand tiles per tick,
+    // units keep the previous field until the new one is complete
+    struct FlowJob {
+        bool active = false; int phase = 0; size_t next = 0;
+        std::vector<int32_t> cost, dist;
+        std::vector<std::pair<int32_t, int32_t>> heap;  // min-heap (distance, tile)
+    } flowJob;
+    bool stepFlowField(int budget);        // true when the new field was swapped in
+    // profiling (console benchmark): microsecond clock and accumulated time per update phase
+    uint64_t (*profileClock)() = nullptr;
+    uint64_t profile[8] = {}; int profileTicks = 0;
+    // uniform grid of units (32 world units per cell), rebuilt before the passes that need neighbours
+    std::vector<int32_t> unitGridHead, unitGridNext; int unitGridW = 0, unitGridH = 0;
+    void buildUnitGrid();
+    template <class F> void forUnitsNear(float x, float y, float r, F f) {
+        if (unitGridW == 0) return;
+        int x0 = std::max(0, (int)((x - r) / 32.f)), x1 = std::min(unitGridW - 1, (int)((x + r) / 32.f));
+        int y0 = std::max(0, (int)((y - r) / 32.f)), y1 = std::min(unitGridH - 1, (int)((y + r) / 32.f));
+        for (int cy = y0; cy <= y1; cy++)
+            for (int cx = x0; cx <= x1; cx++)
+                for (int32_t i = unitGridHead[cy * unitGridW + cx]; i >= 0; i = unitGridNext[i]) f(i);
+    }
+    // cores of every team, revalidated on use (closestCore / core are called per unit and per tick)
+    std::vector<int32_t> coreCache; bool coresDirty = true;
     void runWave();
     int enemies() const;
     void addEffect(float x, float y, uint32_t color, float size, float life, uint8_t kind);

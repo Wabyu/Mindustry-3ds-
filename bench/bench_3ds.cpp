@@ -136,7 +136,7 @@ void runLoading() {
 
 // ---------------------------------------------------------------- 3. scenes
 struct Stats {
-    std::vector<float> sim, draw, gpu, frame;
+    std::vector<float> sim, draw, wait, gpu, frame;
     size_t heapMax = 0;
 };
 
@@ -147,12 +147,16 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
     if (aborted) return;
     Stats st;
     platform::Input none;
+    app.game.profileClock = nowUs;
+    for (auto& p : app.game.profile) p = 0;
+    app.game.profileTicks = 0;
     uint64_t last = nowUs();
     for (int i = 0; i < frames + 60 && !aborted; i++) {
         uint64_t t0 = nowUs();
         if (simulate) app.frame(none, 1.f);  // fixed step: the cost of one 60 Hz tick per frame
         uint64_t t1 = nowUs();
-        backend::frameBegin();
+        backend::frameBegin();          // waits for the previous frame (C3D_FRAME_SYNCDRAW): not draw time
+        uint64_t t1b = nowUs();
         app.draw();
         uint64_t t2 = nowUs();
         // progress overlay on the top screen
@@ -163,9 +167,11 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
         gfx::text(4, 225, 0.38f, 0xffd37fff, b);
         backend::frameEnd();
         uint64_t t3 = nowUs();
+        if (i == 59) { for (auto& p : app.game.profile) p = 0; app.game.profileTicks = 0; }
         if (i >= 60) {  // the first second warms caches and fills belts
             st.sim.push_back((t1 - t0) / 1000.f);
-            st.draw.push_back((t2 - t1) / 1000.f);
+            st.draw.push_back((t2 - t1b) / 1000.f);
+            st.wait.push_back((t1b - t1) / 1000.f);
             st.gpu.push_back(C3D_GetDrawingTime());
             st.frame.push_back((t3 - last) / 1000.f);
             st.heapMax = std::max(st.heapMax, heapUsed());
@@ -174,6 +180,7 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
         startPressed();
     }
     if (st.frame.empty()) return;
+    Game& pg = app.game;
     int over33 = 0, over17 = 0;
     for (float f : st.frame) { if (f > 34.f) over33++; if (f > 17.5f) over17++; }
     Game& g = app.game;
@@ -185,8 +192,13 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
     line("[scene] %s", name);
     line("  FPS %.1f  frame avg %.1f / p95 %.1f / max %.1f ms  (>16.7 ms: %d%%, >33 ms: %d%%)", fps, avg(st.frame), pct(st.frame, 0.95f),
          pct(st.frame, 1.f), over17 * 100 / (int)st.frame.size(), over33 * 100 / (int)st.frame.size());
-    line("  sim avg %.2f / max %.2f ms   draw CPU avg %.2f / max %.2f ms   GPU avg %.2f ms", avg(st.sim), pct(st.sim, 1.f), avg(st.draw),
-         pct(st.draw, 1.f), avg(st.gpu));
+    line("  sim avg %.2f / max %.2f ms   draw CPU avg %.2f / max %.2f ms   vsync wait %.2f ms   GPU avg %.2f ms", avg(st.sim),
+         pct(st.sim, 1.f), avg(st.draw), pct(st.draw, 1.f), avg(st.wait), avg(st.gpu));
+    if (pg.profileTicks > 0) {
+        float k = 1.f / (1000.f * pg.profileTicks);
+        line("  sim by phase (ms/tick): power %.2f  buildings %.2f  flow field %.2f  units %.2f  bullets %.2f  fires+fx %.2f",
+             pg.profile[0] * k, pg.profile[1] * k, pg.profile[2] * k, pg.profile[3] * k, pg.profile[4] * k, pg.profile[5] * k);
+    }
     line("  %d buildings, %d units, %d bullets, %d fires   heap max %u KiB", nb, nu, nbul, (int)g.fires.size(), (unsigned)(st.heapMax / 1024));
 }
 

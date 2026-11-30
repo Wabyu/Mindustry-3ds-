@@ -14,7 +14,8 @@ constexpr uint32_t kMagic = 0x5333444d;  // "MD3S"
 // 5 = unit factories, finished payloads and rally orders
 // 6 = lot 4b: factory plan index, reconstructor payload, unit stacks, blocks to rebuild
 // 7 = lot 6: map objectives (definitions and progress)
-constexpr uint16_t kVersion = 7;
+// 8 = lot 6: game mode (campaign / survival / sandbox), seed, difficulty
+constexpr uint16_t kVersion = 8;
 
 struct Out {
     std::vector<uint8_t>& d;
@@ -104,6 +105,7 @@ std::vector<uint8_t> saveGame(const Game& g) {
     for (auto& f : g.fires) { o.put(f.tile); o.put(f.time); o.put(f.lifetime); }
     o.put((uint16_t)g.broken.size());
     for (auto& r : g.broken) { o.put((int16_t)r.tx); o.put((int16_t)r.ty); o.put(r.block); o.put(r.rotation); }
+    o.put(g.mode); o.put(g.difficulty); o.put(g.seed); o.put(g.enemyHealthMul);
     o.put((uint16_t)g.objectives.size());
     for (auto& ob : g.objectives) {
         o.put(ob.kind); o.put(ob.target); o.put(ob.count); o.put(ob.duration); o.put(ob.flags); o.put(ob.flag);
@@ -301,6 +303,11 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
             int16_t tx = in.get<int16_t>(), ty = in.get<int16_t>(); int16_t blk = (int16_t)mapId(in.get<int16_t>()); uint8_t rot = in.get<uint8_t>();
             if (blk > 0 && tx >= 0 && ty >= 0 && tx < ng.width && ty < ng.height && ng.broken.size() < 64) ng.broken.push_back({tx, ty, blk, (uint8_t)(rot & 3)});
         }
+    }
+    if (version >= 8) {
+        ng.mode = in.get<uint8_t>(); ng.difficulty = in.get<uint8_t>(); ng.seed = in.get<uint32_t>();
+        ng.enemyHealthMul = std::clamp(in.get<float>(), 0.1f, 10.f);
+        if (ng.mode > 2) return false;
     }
     if (version >= 7) {
         uint16_t no = in.get<uint16_t>();

@@ -60,6 +60,15 @@ public:
     unsigned musicVolume = 75;
     int menuIndex = 0, pauseIndex = 0;
     bool captured[SECTOR_COUNT] = {};
+    int cargo[ITEM_COUNT] = {};   // items launched from captured sectors, landed with the next new sector
+    int cargoLanded = 0;
+    // custom game (CustomGameDialog adapted): survival or sandbox on a generated map
+    bool customOpen = false, hasCustomSave = false;
+    int customIndex = 0;
+    uint8_t customMode = 1, customDiff = 1;
+    uint32_t customSeed = 1;
+    void startCustom(bool resume);
+    std::string modeName() const;
     bool hasSave[SECTOR_COUNT] = {};
     float repeatTimer = 0;
     float autosaveTimer = 0;

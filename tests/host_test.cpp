@@ -1432,6 +1432,66 @@ static void testGroundZeroObjectives() {
           "format 7: objectives and their progress restored");
 }
 
+
+static void testCoreUpgrade() {
+    // CoreBlock.canPlaceOn / placeBegan: a foundation goes over a shard, instantly, paid by the core, items kept
+    Game g; emptyMap(g, 40, 30); g.spawnPlayer = false;
+    int c = g.addBuilding(B_core_shard, 20, 15, TeamSharded, 0);
+    CHECK(!g.validPlace(B_core_foundation, 5, 5, 0, TeamSharded), "a foundation cannot be placed on bare ground");
+    g.builds[c].items.add(I_copper, 3500); g.builds[c].items.add(I_lead, 3200); g.builds[c].items.add(I_silicon, 2100); g.builds[c].items.add(I_coal, 77);
+    CHECK(g.validPlace(B_core_foundation, 20, 15, 0, TeamSharded), "a foundation can go over the shard");
+    CHECK(g.queuePlan(20, 15, B_core_foundation, 0, false) && g.plans.empty(), "core upgrade is instant (no construction plan)");
+    Building* nc = g.core(TeamSharded);
+    CHECK(nc && nc->block == B_core_foundation && nc->items.amount[I_copper] == 500 && nc->items.amount[I_lead] == 200 &&
+          nc->items.amount[I_silicon] == 100 && nc->items.amount[I_coal] == 77,
+          "foundation keeps the items minus its cost (3000 copper, 3000 lead, 2000 silicon)");
+    CHECK(!g.queuePlan(20, 15, B_core_foundation, 0, false), "no second foundation over a foundation");
+}
+
+
+static void testCustomGames() {
+    int ok = 0, n = 0;
+    for (uint32_t seed : {1u, 42u, 1234567u, 0xdeadbeefu, 777u, 99u}) {
+        Game g; g.spawnPlayer = false;
+        g.generateMap(seed, 1, 1);
+        Building* c = g.core(TeamSharded);
+        g.updateFlowField();
+        bool reach = !g.spawns.empty() && g.flowCost[g.spawns[0].second * g.width + g.spawns[0].first] >= 0;
+        int copper = 0, lead = 0;
+        for (auto& t : g.tiles) { if (t.ore == B_ore_copper) copper++; if (t.ore == B_ore_lead) lead++; }
+        n++;
+        if (c && reach && copper >= 9 && lead >= 9 && !g.waves.empty()) ok++;
+    }
+    CHECK(ok == n, "generated maps: %d/%d seeds with a core, a ground path from the spawn and copper/lead", ok, n);
+    Game a, b; a.generateMap(42, 1, 1); b.generateMap(42, 1, 1);
+    bool same = a.tiles.size() == b.tiles.size();
+    for (size_t i = 0; same && i < a.tiles.size(); i++) same = a.tiles[i].floor == b.tiles[i].floor && a.tiles[i].ore == b.tiles[i].ore && a.tiles[i].env == b.tiles[i].env;
+    Game c2; c2.generateMap(43, 1, 1);
+    bool diff = false;
+    for (size_t i = 0; !diff && i < a.tiles.size(); i++) diff = a.tiles[i].env != c2.tiles[i].env || a.tiles[i].ore != c2.tiles[i].ore;
+    CHECK(same && diff, "the same seed gives the same map, another seed another one");
+    // difficulty: hard waves come faster with tougher enemies
+    Game h; h.spawnPlayer = false; h.generateMap(5, 1, 2);
+    h.runWave();
+    float hp = 0; for (auto& u : h.units) if (u.alive && u.team == TeamCrux) { hp = u.health / kUnits[u.type].health; break; }
+    CHECK(std::fabs(h.waveSpacing - 5400) < 1 && std::fabs(hp - 1.5f) < 1e-3, "hard: wave every %.0f ticks, enemies x%.2f health", h.waveSpacing, hp);
+    // sandbox: free construction, no wave timer
+    Game s; s.spawnPlayer = false; s.generateMap(7, 2, 1);
+    Building* sc = s.core(TeamSharded);
+    int total = sc->items.total;
+    int bx = sc->tx + 4, by = sc->ty + 6;
+    while (!s.validPlace(B_duo, bx, by, 0, TeamSharded)) bx++;
+    s.queuePlan(bx, by, B_duo, 0, false);
+    int alpha = s.spawnUnit(U_alpha, TeamSharded, bx * tilesize, by * tilesize);
+    for (int i = 0; i < 600 && !s.plans.empty(); i++) s.updateBuilder(s.units[alpha], 1.f);
+    CHECK(!s.waveTimer && s.buildAt(bx, by) && !s.buildAt(bx, by)->constructing && sc->items.total == total,
+          "sandbox: a duo built for free, waves only on demand");
+    // save format 8 keeps the mode
+    Game r;
+    CHECK(loadGame(r, saveGame(h)) && r.mode == 1 && r.difficulty == 2 && r.seed == 5 && std::fabs(r.enemyHealthMul - 1.5f) < 1e-4,
+          "format 8: custom game mode, seed and difficulty restored");
+}
+
 int main(int argc, char** argv) {
     testGroundRallyPath();
     testUnitFactories();
@@ -1467,6 +1527,8 @@ int main(int argc, char** argv) {
     testLot5();
     testSchematics();
     testGroundZeroObjectives();
+    testCoreUpgrade();
+    testCustomGames();
     testPlanFootprints();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;

@@ -697,6 +697,17 @@ bool Game::queuePlan(int tx, int ty, int16_t block, uint8_t rotation, bool break
         }
         return false;
     }
+    if (!breaking && block > 0 && block < BLOCK_COUNT && kBlocks[block].type == BType::Core) {
+        // CoreBlock.placeBegan: a core upgrade is instant, paid by the core (no construction site)
+        if (!kBlocks[block].buildable || !validPlace(block, tx, ty, rotation, TeamSharded)) return false;
+        Building* c = buildAt(tx, ty);
+        const BlockDef& d = kBlocks[block];
+        for (int i = 0; i < d.nreq; i++) if (!c->items.has(d.req[i].item, d.req[i].amount)) return false;
+        for (int i = 0; i < d.nreq; i++) c->items.remove(d.req[i].item, d.req[i].amount);
+        int nb = addBuilding(block, tx, ty, TeamSharded, 0);
+        powerGraphsDirty = true; flowDirty = true;
+        return nb >= 0;
+    }
     if (breaking) {
         if (b->team != TeamSharded || b->def().type == BType::Core) return false;
         tx = b->tx; ty = b->ty; block = b->block; rotation = b->rotation;
@@ -781,6 +792,7 @@ void Game::updateBuilder(Unit& u, float delta) {
     float amount = 1.f / std::fmax(1.f, d.buildCost) * u.def().buildSpeed * delta;
     // checkRequired(core.items, amount, remove)
     auto checkRequired = [&](float maxProgress, bool remove) {
+        if (infiniteResources()) return maxProgress;  // Rules.infiniteResources: construction is free
         for (int i = 0; i < d.nreq; i++) {
             int required = (int)b.accumulator[i];
             int have = c->items.amount[d.req[i].item];

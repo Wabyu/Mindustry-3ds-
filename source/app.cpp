@@ -128,6 +128,7 @@ static const UiString kUi[] = {
     {"schem.copied", "Schematic copied: A paste  X rotate  B clear", "Schéma copié : A poser  X tourner  B effacer"},
     {"schem.empty", "Nothing to copy here", "Rien à copier ici"},
     {"schem.placed", "Blocks queued:", "Blocs à construire :"},
+    {"cargo", "Cargo from captured sectors landed:", "Cargaison des secteurs capturés livrée :"},
     {"area.confirm", "X: demolish the area  B: cancel", "X : démolir la zone  B : annuler"},
     {"area.queued", "Blocks to demolish:", "Blocs à démolir :"},
     {"st.nopayload", "Waiting for a unit from a factory", "En attente d'une unité d'usine"},
@@ -182,6 +183,24 @@ void App::loadCampaign() {
         for (int i = 0; i < SECTOR_COUNT; i++)
             if (s.find(std::string(kSectors[i].name) + "=captured") != std::string::npos) captured[i] = true;
     }
+    // cargo: "cargo=item:amount,..."
+    for (auto& v : cargo) v = 0;
+    {
+        std::string all(d.begin(), d.end());
+        size_t r0 = all.find("cargo=");
+        if (r0 != std::string::npos) {
+            size_t e0 = all.find('\n', r0);
+            std::string list = all.substr(r0 + 6, e0 == std::string::npos ? std::string::npos : e0 - r0 - 6);
+            for (int i = 0; i < ITEM_COUNT; i++) {
+                std::string key = std::string(kItems[i].name) + ":";
+                size_t p = 0;
+                while ((p = list.find(key, p)) != std::string::npos) {
+                    if (p == 0 || list[p - 1] == ',') { cargo[i] = std::clamp(std::atoi(list.c_str() + p + key.size()), 0, 4000); break; }
+                    p += key.size();
+                }
+            }
+        }
+    }
     // research: "research=name,name,..."; a campaign file from before the tech tree keeps everything unlocked
     std::string s(d.begin(), d.end());
     size_t r = s.find("research=");
@@ -207,11 +226,16 @@ void App::loadCampaign() {
         std::vector<uint8_t> tmp;
         hasSave[i] = readFile(dataPath(std::string("sector-") + kSectors[i].name + ".sav"), tmp);
     }
+    std::vector<uint8_t> tmp;
+    hasCustomSave = readFile(dataPath("custom.sav"), tmp);
 }
 
 void App::saveCampaign() {
     std::string s;
     for (int i = 0; i < SECTOR_COUNT; i++) s += std::string(kSectors[i].name) + "=" + (captured[i] ? "captured" : "open") + "\n";
+    s += "cargo=";
+    for (int i = 0; i < ITEM_COUNT; i++) if (cargo[i] > 0) s += std::string(kItems[i].name) + ":" + std::to_string(cargo[i]) + ",";
+    s += "\n";
     s += "research=";
     bool first = true;
     for (int k = 0; k < TECH_COUNT; k++)
@@ -223,7 +247,7 @@ void App::saveCampaign() {
 void App::saveCurrent() {
     if (game.tiles.empty() || game.state != GameState::Playing) return;
     auto data = saveGame(game);
-    std::string path = dataPath(std::string("sector-") + kSectors[game.sector].name + ".sav");
+    std::string path = game.mode != 0 ? dataPath("custom.sav") : dataPath(std::string("sector-") + kSectors[game.sector].name + ".sav");
     // the previous save stays recoverable as .prev
     std::vector<uint8_t> old;
     if (readFile(path, old)) {
@@ -275,17 +299,27 @@ void App::startSector(int s, bool resume) {
         }
     }
     Building* c = game.core(TeamSharded);
+    if (c && !ok) {  // new sector: the cargo of captured sectors lands with the core (launch loadout)
+        int total = 0;
+        for (int i = 0; i < ITEM_COUNT; i++) {
+            int n = std::min(cargo[i], std::max(0, c->def().itemCapacity - c->items.amount[i]));
+            if (n > 0) { c->items.add(i, n); cargo[i] -= n; total += n; }
+        }
+        if (total > 0) saveCampaign();
+        cargoLanded = total;
+    }
     if (c) { camX = c->tx * tilesize; camY = c->ty * tilesize; }
     screen = Screen::Game;
     configuring = -1;
     autosaveTimer = 0;
     toast = lang.ui("help"); toastTime = 420;
+    if (cargoLanded > 0) { toast = lang.ui("cargo") + " " + std::to_string(cargoLanded); cargoLanded = 0; }
 }
 
 std::vector<int> App::blocksIn(int cat) const {
     std::vector<int> out;
     for (int b = 0; b < BLOCK_COUNT; b++)
-        if (kBlocks[b].buildable && kBlocks[b].category == cat && researched[b]) out.push_back(b);
+        if (kBlocks[b].buildable && kBlocks[b].category == cat && (researched[b] || game.mode != 0)) out.push_back(b);
     return out;
 }
 
@@ -334,12 +368,59 @@ void App::frameInner(const Input& in, float delta) {
 }
 
 // ---------------------------------------------------------------- menu
+std::string App::modeName() const {
+    if (game.mode == 1) return lang.get("mode.survival.name", "Survival");
+    if (game.mode == 2) return lang.get("mode.sandbox.name", "Sandbox");
+    return lang.sectorName(game.sector);
+}
+
+// custom game: a generated map (seed), survival with a difficulty, or sandbox
+void App::startCustom(bool resume) {
+    std::vector<uint8_t> existing;
+    std::string path = dataPath("custom.sav");
+    bool ok = false;
+    if (resume && readFile(path, existing)) {
+        ok = loadGame(game, existing);
+        if (!ok) { toast = lang.ui("saveunreadable"); toastTime = 300; return; }
+    }
+    if (!ok) {
+        if (readFile(path, existing)) {  // keep the previous custom game recoverable
+            std::string prev = path + ".prev";
+            std::remove(prev.c_str());
+            std::rename(path.c_str(), prev.c_str());
+        }
+        game.generateMap(customSeed, customMode, customDiff);
+    }
+    Building* c = game.core(TeamSharded);
+    if (c) { camX = c->tx * tilesize; camY = c->ty * tilesize; }
+    screen = Screen::Game; configuring = -1; autosaveTimer = 0; customOpen = false;
+    toast = lang.ui("help"); toastTime = 300;
+}
+
 void App::updateMenu(const Input& in) {
-    int rows = SECTOR_COUNT + 1;
+    if (customOpen) {
+        // rows: mode, difficulty, seed, play, continue
+        if (in.down & KB) { customOpen = false; return; }
+        if (in.down & KDown) customIndex = (customIndex + 1) % 5;
+        if (in.down & KUp) customIndex = (customIndex + 4) % 5;
+        int choice = (in.down & KA) ? customIndex : -1;
+        if (in.down & KX) customSeed = customSeed * 1103515245u + 12345u;
+        if (in.down & (KLeft | KRight)) choice = customIndex;
+        if (in.touchStart)
+            for (int i = 0; i < 5; i++) if (in.touchY >= 40 + i * 36 && in.touchY < 72 + i * 36) { customIndex = i; choice = i; }
+        if (choice == 0) customMode = customMode == 1 ? 2 : 1;
+        if (choice == 1) customDiff = (customDiff + ((in.down & KLeft) ? 2 : 1)) % 3;
+        if (choice == 2) customSeed = customSeed * 1103515245u + 12345u;
+        if (choice == 3) startCustom(false);
+        if (choice == 4 && hasCustomSave) startCustom(true);
+        return;
+    }
+    int rows = SECTOR_COUNT + 2;
     if (in.down & KDown) menuIndex = (menuIndex + 1) % rows;
     if (in.down & KUp) menuIndex = (menuIndex + rows - 1) % rows;
     auto activate = [&](int i, bool resume) {
-        if (i == SECTOR_COUNT) { exitRequested = true; return; }
+        if (i == SECTOR_COUNT + 1) { exitRequested = true; return; }
+        if (i == SECTOR_COUNT) { customOpen = true; customIndex = hasCustomSave ? 4 : 3; customSeed = (uint32_t)millis() | 1; return; }
         // campaign order: a sector opens once the previous one is captured
         bool open = i == 0 || captured[i - 1] || captured[i] || hasSave[i];
         if (!open) { toast = lang.ui("survive") + " " + lang.sectorName(i - 1); toastTime = 120; return; }
@@ -349,8 +430,8 @@ void App::updateMenu(const Input& in) {
     if (in.down & KX) activate(menuIndex, false);
     if (in.touchStart) {
         for (int i = 0; i < rows; i++) {
-            int y = 34 + i * 34;
-            if (in.touchY >= y && in.touchY < y + 30) {
+            int y = 34 + i * 29;
+            if (in.touchY >= y && in.touchY < y + 27) {
                 menuIndex = i;
                 activate(i, true);
             }
@@ -748,7 +829,11 @@ void App::updateGame(const Input& in, float delta) {
     game.updatePlayer(delta, in.stickX, in.stickY);
     game.update(delta);
     if (game.state == GameState::Won) {
+        if (game.mode != 0) { screen = Screen::End; return; }
         captured[game.sector] = true;
+        // cargo: what the captured sector's core holds is launched to the next sector (bank, capped per item)
+        if (Building* core = game.core(TeamSharded))
+            for (int i = 0; i < ITEM_COUNT; i++) cargo[i] = std::min(cargo[i] + core->items.amount[i], 4000);
         saveCampaign();
         std::remove(dataPath(std::string("sector-") + kSectors[game.sector].name + ".sav").c_str());
         hasSave[game.sector] = false;
@@ -1953,7 +2038,24 @@ static std::string fmtTime(float ticks) {
 void App::drawHud() {
     Game& g = game;
     // wave panel, like the desktop HUD's top-left wave box
-    gfx::nine(NINE_WAVEPANE, 0, 0, 150, 30);  // HudFragment wave table: Tex.wavepane
+    // HudFragment wave table (Tex.wavepane) with the next wave's composition (wave info: unit icon x amount)
+    int previewN = 0;
+    for (auto& grp : g.waves) if (grp.getSpawned(g.wave - 1) > 0) previewN++;
+    float paneH = previewN > 0 && g.wavesEnabled ? 44.f : 30.f;
+    gfx::nine(NINE_WAVEPANE, 0, 0, 150, paneH);
+    if (paneH > 30) {
+        float px = 4;
+        for (auto& grp : g.waves) {
+            int n = grp.getSpawned(g.wave - 1) * std::max<int>(1, (int)g.spawns.size());
+            if (n <= 0 || px > 130) continue;
+            const UnitDef& ud = kUnits[grp.type];
+            float sc = 12.f / std::fmax(1.f, (float)gfx::spriteW(ud.spr));
+            gfx::sprite(ud.spr, px + 6, 36, 0, sc, sc);
+            std::snprintf(buf, sizeof buf, "x%d", n);
+            gfx::text(px + 13, 30, 0.36f, grp.getShield(g.wave - 1) > 0 ? 0x8ae3dfff : 0xffffffff, buf);
+            px += 20 + gfx::textWidth(buf, 0.36f);
+        }
+    }
     if (g.winWave > 0) std::snprintf(buf, sizeof buf, "%s %d/%d", lang.ui("wave").c_str(), g.wave, g.winWave);
     else std::snprintf(buf, sizeof buf, "%s %d", lang.ui("wave").c_str(), g.wave);
     gfx::text(4, 2, 0.5f, kAccent, buf);
@@ -1989,11 +2091,11 @@ void App::drawHud() {
         n = std::min(n, 15);
         if (n > 0) {
             int rows = (n + 2) / 3;
-            gfx::rect(0, 30, 150, rows * 14 + 4, 0x00000099);
+            gfx::rect(0, paneH, 150, rows * 14 + 4, 0x00000099);
             int k = 0;
             for (int i = 0; i < ITEM_COUNT && k < n; i++) {
                 if (core->items.amount[i] <= 0) continue;
-                float x = 2 + (k % 3) * 50, y = 32 + (k / 3) * 14;
+                float x = 2 + (k % 3) * 50, y = paneH + 2 + (k / 3) * 14;
                 gfx::sprite(kItems[i].spr, x + 6, y + 6, 0, 0.75f, 0.75f);
                 int a = core->items.amount[i];
                 if (a >= 10000) std::snprintf(buf, sizeof buf, "%dk", a / 1000); else std::snprintf(buf, sizeof buf, "%d", a);
@@ -2018,7 +2120,7 @@ void App::drawHud() {
         gfx::rect(0, 80, 400, 70, 0x000000c0);
         bool won = g.state == GameState::Won;
         gfx::text(200, 92, 0.8f, won ? kAccent : kRed, lang.ui(won ? "captured" : "lost").c_str(), 1);
-        gfx::text(200, 126, 0.45f, 0xffffffff, lang.sectorName(g.sector).c_str(), 1);
+        gfx::text(200, 126, 0.45f, 0xffffffff, modeName().c_str(), 1);
     }
     for (auto& rb : g.builds)
         if (rb.alive && rb.team == TeamSharded && rb.def().type == BType::Reactor && rb.heat > 0.46f) {
@@ -2066,7 +2168,7 @@ void App::drawBottom() {
     }
     // top bar: wave + next wave button (HudFragment "skip wave")
     gfx::nine(NINE_WAVEPANE, 0, 0, 320, 20);
-    std::snprintf(buf, sizeof buf, "%s  %s %d", lang.sectorName(g.sector).c_str(), lang.ui("wave").c_str(), g.wave);
+    std::snprintf(buf, sizeof buf, "%s  %s %d", modeName().c_str(), lang.ui("wave").c_str(), g.wave);
     gfx::text(4, 3, 0.42f, kAccent, buf);
     choiceFace(238, 1, 80, 18, false);
     choiceFace(206, 1, 28, 18, minimap);  // Icon.map: minimap
@@ -2206,24 +2308,46 @@ void App::drawMenu() {
     if (toastTime > 0) gfx::text(200, 190, 0.45f, kRed, toast.c_str(), 1);
 
     gfx::begin(gfx::Bottom, 0x000000ff);  // dialogs on Styles.black
+    if (customOpen) {
+        // CustomGameDialog adapted: mode, difficulty, seed (random map), play / continue
+        panelHeader(lang.get("customgame", "Custom game"), 1);
+        static const char* diffFr[3] = {"Facile", "Normale", "Difficile"}, *diffEn[3] = {"Easy", "Normal", "Hard"};
+        std::string rows[5];
+        rows[0] = customMode == 1 ? lang.get("mode.survival.name", "Survival") : lang.get("mode.sandbox.name", "Sandbox");
+        rows[1] = std::string(lang.code == "fr" ? "Difficulté : " : "Difficulty: ") + (lang.code == "fr" ? diffFr : diffEn)[customDiff];
+        std::snprintf(buf, sizeof buf, "%s  #%08X  (X)", lang.get("map.random", "Random map").c_str(), (unsigned)customSeed);
+        rows[2] = buf;
+        rows[3] = lang.get("newgame", "New game");
+        rows[4] = lang.ui("continue");
+        for (int i = 0; i < 5; i++) {
+            float y = 40 + i * 36;
+            bool enabled = i != 4 || hasCustomSave;
+            if (i == 1 && customMode == 2) enabled = false;
+            choiceFace(8, y, 304, 32, i == customIndex, enabled);
+            gfx::text(160, y + 8, 0.46f, i == 3 ? kAccent : 0xffffffff, rows[i].c_str(), 1);
+        }
+        gfx::text(312, 6, 0.36f, kGray, ("B : " + lang.get("back", "Back")).c_str(), 2);
+        return;
+    }
     panelHeader(lang.ui("sectors"), 1);
-    for (int i = 0; i <= SECTOR_COUNT; i++) {
-        float y = 34 + i * 34;
+    for (int i = 0; i <= SECTOR_COUNT + 1; i++) {
+        float y = 34 + i * 29;
         bool sel = i == menuIndex;
-        bool available = i == SECTOR_COUNT || i == 0 || captured[i - 1] || captured[i] || hasSave[i];
-        choiceFace(8, y, 304, 30, sel, available);
-        if (i == SECTOR_COUNT) { gfx::text(160, y + 7, 0.5f, 0xffffffff, lang.ui("exit").c_str(), 1); continue; }
+        bool available = i >= SECTOR_COUNT || i == 0 || captured[i - 1] || captured[i] || hasSave[i];
+        choiceFace(8, y, 304, 27, sel, available);
+        if (i == SECTOR_COUNT + 1) { gfx::text(160, y + 5, 0.48f, 0xffffffff, lang.ui("exit").c_str(), 1); continue; }
+        if (i == SECTOR_COUNT) { gfx::text(160, y + 5, 0.48f, kAccent, lang.get("customgame", "Custom game").c_str(), 1); continue; }
         if (!available) {
             gfx::rectLine(295, y + 9, 8, 9, 1, kGray);
             gfx::rect(293, y + 15, 12, 8, kGray);
         }
-        gfx::text(16, y + 3, 0.5f, available ? 0xffffffff : kGray, lang.sectorName(i).c_str());
+        gfx::text(16, y + 1, 0.46f, available ? 0xffffffff : kGray, lang.sectorName(i).c_str());
         if (captured[i]) std::snprintf(buf, sizeof buf, "%s", lang.ui("done").c_str());
         else std::snprintf(buf, sizeof buf, "%s %d %s", lang.ui("survive").c_str(), kSectors[i].captureWave, lang.ui("waves").c_str());
-        gfx::text(16, y + 17, 0.36f, captured[i] ? kAccent : kGray, buf);
+        gfx::text(16, y + 14, 0.34f, captured[i] ? kAccent : kGray, buf);
         if (hasSave[i]) {
-            gfx::rect(250, y + 2, 60, 26, 0x3a3a3aff);
-            gfx::text(280, y + 8, 0.4f, kAccent, lang.ui("continue").c_str(), 1);
+            gfx::rect(250, y + 2, 60, 23, 0x3a3a3aff);
+            gfx::text(280, y + 6, 0.4f, kAccent, lang.ui("continue").c_str(), 1);
         }
     }
 }

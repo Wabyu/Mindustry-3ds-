@@ -346,6 +346,11 @@ public:
     float buildRange = 220.f;      // Vars.buildingRange
     float autoX = -1, autoY = -1;
     std::vector<Objective> objectives;
+    // lot 6 game modes: 0 campaign sector, 1 survival (generated map), 2 sandbox (Rules.infiniteResources)
+    uint8_t mode = 0, difficulty = 1; uint32_t seed = 0;
+    float enemyHealthMul = 1;
+    bool infiniteResources() const { return mode == 2; }
+    void generateMap(uint32_t seed, uint8_t mode, uint8_t difficulty);  // mapgen.cpp
     float objectiveTimer = 0;
     bool objectiveActive(size_t i) const;
     void updateObjectives(float delta);  // minimap order: the player's unit flies there (cleared by the stick)

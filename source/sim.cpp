@@ -1296,7 +1296,7 @@ void Game::runWave() {
                 float x = s.first * tilesize + (randf() * 2 - 1) * spread;
                 float y = s.second * tilesize + (randf() * 2 - 1) * spread;
                 int32_t u = spawnUnit(g.type, TeamCrux, x, y);
-                if (u >= 0) units[u].shield = g.getShield(wave - 1);
+                if (u >= 0) { units[u].shield = g.getShield(wave - 1); units[u].health *= enemyHealthMul; }
             }
         }
     }

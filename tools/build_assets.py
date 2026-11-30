@@ -777,6 +777,9 @@ def default_waves(up, unit_ids):
     return out
 
 
+default_waves_cache = []
+
+
 # --------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
@@ -824,6 +827,7 @@ def main():
     liquids = collect_liquids(up)
     statuses = collect_statuses(up)
     tech = collect_tech(up, blocks)
+    global default_waves_cache
     liquid_ids = {l["field"]: i for i, l in enumerate(liquids)}
     for b in blocks:
         b["liquid_ids"] = liquid_ids
@@ -843,6 +847,7 @@ def main():
     sprites = Sprites(up)
     if not args.skip_sprites:
         assign_sprites(up, sprites, blocks, items, units)
+    default_waves_cache = default_waves(up, {u["name"]: i for i, u in enumerate(units)})
     write_content(args.gen, blocks, items, units, sectors, sprites, block_ids, item_ids, unit_ids, liquids, statuses, tech)
 
     os.makedirs(os.path.join(args.romfs, "maps"), exist_ok=True)
@@ -1434,6 +1439,12 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
             mask(st["opp"]), mask(st["aff"])))
     c.append("};")
     sec_ids = {s: i for i, s in enumerate(SECTORS)}
+    dw = default_waves_cache
+    c.append("const DefaultWave kDefaultWaves[] = {%s};" % ", ".join(
+        "{%d, %d, %d, %d, %d, %d, %s, %s, %s}" % (unit_ids[g["type"]], int(g["begin"]), int(min(g["end"], 2147483647)),
+            max(1, int(g["spacing"])), int(g["amount"]), int(g["max"]), cfloat(float(min(g["scaling"], 2147483647))),
+            cfloat(float(g["shields"])), cfloat(float(g["shieldScaling"]))) for g in dw))
+    c.append("const int kDefaultWaveCount = %d;" % len(dw))
     c.append("const TechDef kTech[TECH_COUNT] = {")
     for e in tech:
         c.append("  {%d, %d, %d, {%s}, %d}," % (block_ids[e["block"]], e["parent"], sec_ids.get(e["sector"], -1),
@@ -1678,7 +1689,7 @@ def write_lang(up, romfs, blocks, items, units):
     keys += ["gz." + k for k in ("mine", "research", "conveyors", "drills", "lead", "moveup", "turrets", "duoammo",
              "walls", "defend", "aa", "scatterammo", "supplyturret", "zone1", "zone2", "zone3", "finish")]
     keys += ["objective.enemiesapproaching", "research", "objectives", "techtree", "research.load", "research.discard",
-             "locked", "complete", "launch.text", "difficulty", "sandbox", "survival", "custom"]
+             "locked", "complete", "launch.text", "customgame", "newgame", "map.random", "mode.survival.name", "mode.sandbox.name"]
     keys += ["database", "back", "content.block.name", "content.item.name", "content.unit.name",
              "category.general", "category.power", "category.liquids", "category.items", "category.crafting",
              "category.function", "category.optional"]

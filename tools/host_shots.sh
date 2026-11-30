@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 h=$1; out=$2; shift 2
 mkdir -p build/host "$out"
-${CXX:-g++} -std=gnu++17 -O2 -Isource -Ibuild/gen source/world.cpp source/sim.cpp source/units.cpp source/defense.cpp source/save.cpp \
+${CXX:-g++} -std=gnu++17 -O2 -Isource -Ibuild/gen source/world.cpp source/sim.cpp source/units.cpp source/defense.cpp source/mapgen.cpp source/save.cpp \
   source/app.cpp source/font.cpp build/gen/content_gen.cpp tests/gfx_host.cpp tests/$h.cpp -o build/host/$h
 ./build/host/$h romfs "$out"
 python3 -I tools/render_shots.py "$out" build/gfx build/gen "$@" | tail -1

@@ -1,4 +1,4 @@
-# 0.4 lot 6 : progression (en cours)
+# 0.4 lot 6 : progression
 
 ## Tutoriel Ground Zero : objectifs mesurés
 La carte officielle `groundZero.msav` contient 17 `MapObjectives`. `tools/build_assets.py` les ajoute à la carte `.m3d` (nouvelle section, lue si présente) et le moteur les suit comme v146 :
@@ -29,5 +29,32 @@ Sauvegarde **format 7** : définitions et progression des objectifs.
 
 Planche : `docs/captures/arbre_technologique.png` (rendu PC avec le vrai atlas).
 
-## Reste du lot 6
-Aperçu des vagues, survie à difficulté réglable sur carte générée par graine, bac à sable, noyau Fondation par amélioration du noyau, cargaisons entre secteurs.
+## Aperçu des vagues
+Le panneau de vague (`Tex.wavepane`) affiche, sous le compte à rebours, la composition de la prochaine vague : icône de l'unité et nombre (`SpawnGroup.getSpawned × nombre de points d'apparition`), en bleu clair si elle porte un bouclier.
+
+## Noyau amélioré
+`CoreBlock.canPlaceOn` / `placeBegan` : un noyau Fondation ne se pose que sur un noyau plus petit de l'équipe, et l'amélioration est **instantanée**, payée par le noyau (3000 cuivre, 3000 plomb, 2000 silicium). Les objets sont conservés, dans la limite de la nouvelle capacité. Les noyaux des cartes officielles sont posés tels quels au chargement.
+
+## Cargaisons entre secteurs
+À la capture d'un secteur, le contenu de son noyau part en cargaison (`cargo=` dans `campaign.txt`, plafonné à 4000 par objet). Au démarrage d'un **nouveau** secteur, la cargaison arrive avec le noyau (dans la limite de sa capacité), avec un message. C'est une adaptation simple du lancement de noyau et de la plateforme de lancement de v146, qui ne sont pas portés.
+
+## Partie personnalisée : survie et bac à sable
+Menu des secteurs → « Partie personnalisée » (`customgame`) :
+- mode Survie ou Bac à sable ;
+- difficulté Facile, Normale ou Difficile, en survie ;
+- graine de carte aléatoire (X ou toucher pour en tirer une autre) ;
+- Nouvelle partie, ou Continuer (`custom.sav`, copie `.prev` conservée).
+
+**Carte générée** (`source/mapgen.cpp`) : 96 × 72 cases, à partir d'une graine. Biome tiré au sort parmi les sols et murs des cartes officielles. Relief en bruit de valeur pour les murs et l'eau, une couche de bruit par minerai (titane et ferraille plus loin du noyau), cuivre et plomb garantis près du noyau. Un chemin terrestre est creusé du point d'apparition au noyau. Même graine, même carte. C'est une adaptation compacte de `SerpuloPlanetGenerator`, qui dépend du maillage de la planète.
+
+- **Vagues** : `DefaultWaves` de `game/Waves.java`, sans fin.
+- **Difficulté** (adaptation, v146 n'a pas de réglage de difficulté) : intervalle des vagues ×1,5 / ×1 / ×0,75 et santé des ennemis ×0,75 / ×1 / ×1,5.
+- **Bac à sable** : `Rules.infiniteResources` (construction gratuite), tous les blocs disponibles, vagues seulement à la demande (« Vague suiv. »).
+- Les parties personnalisées ne touchent ni à la recherche ni à la campagne.
+
+Sauvegarde **format 8** : mode, graine, difficulté.
+
+Planche : `docs/captures/partie_personnalisee.png`.
+
+## Tests
+`testGroundZeroObjectives`, `testCoreUpgrade` et `testCustomGames` dans `tests/host_test.cpp`, ainsi que la vérification de recherche dans `tests/control_scenes.cpp`.

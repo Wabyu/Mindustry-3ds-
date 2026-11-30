@@ -172,5 +172,9 @@ extern const StatusDef kStatuses[];
 struct TechCost { int16_t item; int32_t amount; };
 struct TechDef { int16_t block; int16_t parent; int8_t sector; TechCost cost[4]; int ncost; };
 extern const TechDef kTech[];
+// game/Waves.java DefaultWaves spawn groups (custom games without map waves)
+struct DefaultWave { int16_t type; int begin, end, spacing, amount, max; float scaling, shields, shieldScaling; };
+extern const DefaultWave kDefaultWaves[];
+extern const int kDefaultWaveCount;
 
 }  // namespace mdt

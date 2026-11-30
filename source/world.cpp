@@ -77,7 +77,9 @@ bool Game::loadMap(const std::vector<uint8_t>& data, int sectorId) {
     for (uint32_t i = 0; i < nb && in.ok; i++) {
         uint16_t x = in.get<uint16_t>(), y = in.get<uint16_t>(), b = in.get<uint16_t>();
         uint8_t team = in.get<uint8_t>(), rot = in.get<uint8_t>();
-        if (b < BLOCK_COUNT && validPlace((int16_t)b, x, y, rot & 3, team, false))
+        // map cores are placed as they are (the core-upgrade rule of validPlace only applies to players)
+        bool free = b < BLOCK_COUNT && kBlocks[b].type == BType::Core && !buildAt(x, y);
+        if (b < BLOCK_COUNT && (free || validPlace((int16_t)b, x, y, rot & 3, team, false)))
             addBuilding((int16_t)b, x, y, team, rot & 3);
     }
     spawns.clear();
@@ -293,6 +295,20 @@ int Game::queueSchematic(const Schematic& s, int cx, int cy) {
 bool Game::validPlace(int16_t block, int tx, int ty, uint8_t rotation, uint8_t team, bool allowReplace) {
     (void)rotation;
     const BlockDef& d = kBlocks[block];
+    if (d.type == BType::Core) {
+        // CoreBlock.canPlaceOn: only over a smaller core of the team; the rest of the footprint must be free
+        Building* under = buildAt(tx, ty);
+        if (!under || under->team != team || under->def().type != BType::Core || under->def().size >= d.size || under->constructing) return false;
+        int x0, y0, x1, y1;
+        linkedTiles(block, tx, ty, x0, y0, x1, y1);
+        for (int y = y0; y <= y1; y++)
+            for (int x = x0; x <= x1; x++) {
+                Tile* t = tile(x, y);
+                if (!t || (t->env && kBlocks[t->env].type == BType::StaticWall)) return false;
+                if (t->build >= 0 && &builds[t->build] != under) return false;
+            }
+        return true;
+    }
     int x0, y0, x1, y1;
     linkedTiles(block, tx, ty, x0, y0, x1, y1);
     bool ore = false;
@@ -341,11 +357,13 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     // replacement (conveyor upgrade): ConveyorBuild.overwrote keeps the items on the belt
     Building prevConveyor;
     bool keepConveyor = false;
+    ItemModule prevCoreItems; bool keepCore = false;
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) {
             Tile* t = tile(x, y);
             if (t && t->build >= 0) {
                 Building& o = builds[t->build];
+                if (o.def().type == BType::Core && kBlocks[block].type == BType::Core) { prevCoreItems = o.items; keepCore = true; }
                 if (o.def().type == BType::Conveyor && (kBlocks[block].type == BType::Conveyor || kBlocks[block].type == BType::StackConveyor) && !o.constructing) {
                     prevConveyor = o; keepConveyor = true;
                 }
@@ -362,6 +380,10 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
     b.health = kBlocks[block].health;
     if (kBlocks[block].type == BType::Junction) {
         for (int i = 0; i < 4; i++) { b.jitem[i].clear(); b.jtime[i].clear(); }
+    }
+    if (keepCore) {  // CoreBlock.placeBegan: the upgraded core keeps the items, up to its capacity
+        for (int i = 0; i < ITEM_COUNT; i++)
+            if (prevCoreItems.amount[i]) b.items.add(i, std::min(prevCoreItems.amount[i], kBlocks[block].itemCapacity));
     }
     if (keepConveyor && kBlocks[block].type == BType::StackConveyor) {
         // StackConveyorBuild.overwrote: handleStack(first item, its amount)

@@ -134,7 +134,10 @@ uint64_t micros() { return svcGetSystemTick() / (SYSCLOCK_ARM11 / 1000000ULL); }
 // Homebrew Launcher main-thread stack (the CIA sets StackSize 0x40000 in its RSF)
 extern "C" { u32 __stacksize__ = 256 * 1024; }
 
-int main() {
+// ---------------------------------------------------------------- backend (shared with the benchmark)
+namespace backend {
+bool assetsOk = false;
+bool init() {
     romfsInit();
     cfguInit();
     gfxInitDefault();
@@ -147,8 +150,7 @@ int main() {
     textBuf = C2D_TextBufNew(4096);
     mkdir("sdmc:/3ds", 0777);
     mkdir("sdmc:/3ds/mindustry-3ds", 0777);
-
-    bool assetsOk = true;
+    assetsOk = true;
     for (int s = 0; s < MDT_SHEET_COUNT; s++) {
         char path[64];
         std::snprintf(path, sizeof path, "romfs:/gfx/sheet%d.t3x", s);
@@ -156,6 +158,46 @@ int main() {
         if (!sheets[s]) assetsOk = false;
     }
     for (int i = 0; i < MDT_SPRITE_COUNT && assetsOk; i++) images[i] = C2D_SpriteSheetGetImage(sheets[kSpriteRefs[i][0]], kSpriteRefs[i][1]);
+    return assetsOk;
+}
+void shutdown() {
+    C2D_TextBufDelete(textBuf);
+    for (int s = 0; s < MDT_SHEET_COUNT; s++) if (sheets[s]) C2D_SpriteSheetFree(sheets[s]);
+    C2D_Fini();
+    C3D_Fini();
+    gfxExit();
+    cfguExit();
+    romfsExit();
+}
+platform::Input readInput() {
+    hidScanInput();
+    platform::Input in;
+    in.down = hidKeysDown(); in.held = hidKeysHeld(); in.up = hidKeysUp();
+    circlePosition cp;
+    hidCircleRead(&cp);
+    float sx = cp.dx / 156.f, sy = cp.dy / 156.f;
+    if (std::fabs(sx) < 0.12f) sx = 0;
+    if (std::fabs(sy) < 0.12f) sy = 0;
+    in.stickX = std::fmax(-1.f, std::fmin(1.f, sx));
+    in.stickY = std::fmax(-1.f, std::fmin(1.f, sy));
+    touchPosition tp;
+    hidTouchRead(&tp);
+    in.touching = (in.held & KEY_TOUCH) != 0;
+    in.touchStart = (in.down & KEY_TOUCH) != 0;
+    in.touchEnd = (in.up & KEY_TOUCH) != 0;
+    in.touchX = tp.px; in.touchY = tp.py;
+    return in;
+}
+void frameBegin() { C3D_FrameBegin(C3D_FRAME_SYNCDRAW); C2D_TextBufClear(textBuf); }
+void frameEnd() { C3D_FrameEnd(0); }
+// draw over what the app drew this frame (no clear)
+void overlay(int screen) { C2D_SceneBegin(targets[screen]); }
+}  // namespace backend
+
+#ifndef MDT_BENCH
+int main() {
+    backend::init();
+    bool assetsOk = backend::assetsOk;
 
     if (!assetsOk) {
         consoleInit(GFX_BOTTOM, nullptr);
@@ -169,22 +211,7 @@ int main() {
         u64 checkThreat = 0;
         u64 last = osGetTime();
         while (aptMainLoop() && !app.wantsExit()) {
-            hidScanInput();
-            platform::Input in;
-            in.down = hidKeysDown(); in.held = hidKeysHeld(); in.up = hidKeysUp();
-            circlePosition cp;
-            hidCircleRead(&cp);
-            float sx = cp.dx / 156.f, sy = cp.dy / 156.f;
-            if (std::fabs(sx) < 0.12f) sx = 0;
-            if (std::fabs(sy) < 0.12f) sy = 0;
-            in.stickX = std::fmax(-1.f, std::fmin(1.f, sx));
-            in.stickY = std::fmax(-1.f, std::fmin(1.f, sy));
-            touchPosition tp;
-            hidTouchRead(&tp);
-            in.touching = (in.held & KEY_TOUCH) != 0;
-            in.touchStart = (in.down & KEY_TOUCH) != 0;
-            in.touchEnd = (in.up & KEY_TOUCH) != 0;
-            in.touchX = tp.px; in.touchY = tp.py;
+            platform::Input in = backend::readInput();
 
             u64 now = osGetTime();
             // Time.delta: frame time in 60 Hz ticks, capped like arc's delta provider
@@ -204,20 +231,14 @@ int main() {
             else { checkThreat = 0; danger = false; }
             music::update(scene, app.musicVolume);
 
-            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-            C2D_TextBufClear(textBuf);
+            backend::frameBegin();
             app.draw();
-            C3D_FrameEnd(0);
+            backend::frameEnd();
         }
         if (app.screen == mdt::Screen::Game || app.screen == mdt::Screen::Pause) app.saveCurrent();
         music::shutdown();
     }
-    C2D_TextBufDelete(textBuf);
-    for (int s = 0; s < MDT_SHEET_COUNT; s++) if (sheets[s]) C2D_SpriteSheetFree(sheets[s]);
-    C2D_Fini();
-    C3D_Fini();
-    gfxExit();
-    cfguExit();
-    romfsExit();
+    backend::shutdown();
     return 0;
 }
+#endif  // MDT_BENCH

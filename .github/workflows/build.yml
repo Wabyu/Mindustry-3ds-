@@ -48,6 +48,13 @@ jobs:
         run: |
           source .cia-tools/env.sh
           bash tools/build_cia.sh
+      - name: Console benchmark (mindustry-3ds-bench.3dsx)
+        run: make bench -j2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mindustry-3ds-bench
+          path: mindustry-3ds-bench.3dsx
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: mindustry-3ds

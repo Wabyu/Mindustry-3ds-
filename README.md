@@ -76,6 +76,10 @@ Unités Crawler/Nova et suivantes, reconstructeurs T3+, arbre de recherche et la
 
 Les secteurs se débloquent dans l'ordre de la campagne : capturer un secteur, c'est survivre jusqu'à sa vague de capture, puis le suivant s'ouvre. Une sauvegarde automatique a lieu toutes les 2 minutes et à la fermeture, dans `SD:/3ds/mindustry-3ds/`.
 
+## Benchmark console
+
+`mindustry-3ds-bench.3dsx` (CI : artefact `mindustry-3ds-bench`, ou `make bench`) lance sur la console les 260 vérifications, les chargements et 11 scènes de performance, puis écrit `SD:/3ds/mindustry-3ds/bench/results.txt`. Voir [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
 ## Installation
 
 - **Homebrew Launcher** : copier `mindustry-3ds.3dsx` dans `SD:/3ds/`. Les données sont incluses dans le fichier.

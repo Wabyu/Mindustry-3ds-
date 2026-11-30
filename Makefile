@@ -1,5 +1,6 @@
 # Mindustry 3DS - native port for Old 3DS / New 3DS (devkitARM + libctru + citro2d)
 .SUFFIXES:
+.DEFAULT_GOAL := all
 ifeq ($(strip $(DEVKITARM)),)
 $(error "Set DEVKITARM (install devkitPro with the 3ds-dev group, or use the devkitpro/devkitarm container)")
 endif
@@ -8,7 +9,7 @@ include $(DEVKITARM)/3ds_rules
 
 TARGET      := mindustry-3ds
 BUILD       := build/arm
-SOURCES     := source build/gen
+SOURCES     := source build/gen bench tests
 INCLUDES    := source build/gen
 ROMFS       := romfs
 APP_TITLE   := Mindustry 3DS
@@ -20,7 +21,7 @@ UPSTREAM    ?= upstream/Mindustry
 
 ARCH     := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 CFLAGS   := -g -Wall -O2 -mword-relocations -ffunction-sections -fdata-sections $(ARCH) $(INCLUDE) -D__3DS__
-CXXFLAGS := $(CFLAGS) -std=gnu++17 -fno-rtti -fno-exceptions
+CXXFLAGS := $(CFLAGS) -std=gnu++17 -fno-rtti -fno-exceptions $(EXTRA_CXXFLAGS)
 ASFLAGS  := -g $(ARCH)
 LDFLAGS   = -specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map) -Wl,--gc-sections
 LIBS     := -lcitro2d -lcitro3d -lctru -lm
@@ -42,7 +43,17 @@ export _3DSXFLAGS := --smdh=$(OUTPUT).smdh --romfs=$(CURDIR)/$(ROMFS)
 
 SRC_CPP := $(notdir $(wildcard source/*.cpp)) content_gen.cpp
 
-.PHONY: all clean assets cia test scenes
+.PHONY: all clean assets cia test scenes bench
+
+# console benchmark (bench/bench_3ds.cpp + the host regression suite), same sources and RomFS
+bench: assets
+	@mkdir -p build/arm-bench
+	@$(PYTHON) tools/embed_fixtures.py build/gen/fixtures_gen.hpp
+	@$(MAKE) --no-print-directory -C build/arm-bench -f $(CURDIR)/Makefile MDT_INNER=1 \
+		CPPFILES="$(SRC_CPP) bench_3ds.cpp host_test.cpp" EXTRA_CXXFLAGS=-DMDT_BENCH \
+		OUTPUT=$(CURDIR)/mindustry-3ds-bench DEPSDIR=$(CURDIR)/build/arm-bench \
+		APP_TITLE="Mindustry 3DS Bench" APP_DESCRIPTION="Benchmark et tests sur console" \
+		_3DSXDEPS=$(CURDIR)/mindustry-3ds-bench.smdh _3DSXFLAGS="--smdh=$(CURDIR)/mindustry-3ds-bench.smdh --romfs=$(CURDIR)/$(ROMFS)"
 
 all: assets
 	@mkdir -p $(BUILD)
@@ -78,7 +89,8 @@ clean:
 	@echo cleaning generated files
 	@rm -rf build/arm build/gen build/gfx build/host build/gen-host build/romfs-host build/scenes build/scenes-nosnap
 	@rm -rf $(ROMFS)/music $(ROMFS)/gfx $(ROMFS)/maps $(ROMFS)/lang
-	@rm -f $(TARGET).3dsx $(TARGET).smdh $(TARGET).elf $(TARGET).cia
+	@rm -f $(TARGET).3dsx $(TARGET).smdh $(TARGET).elf $(TARGET).cia $(TARGET)-bench.3dsx $(TARGET)-bench.smdh $(TARGET)-bench.elf
+	@rm -rf build/arm-bench
 
 else
 #---------------------------------------------------------------------------------

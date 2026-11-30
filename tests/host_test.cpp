@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -11,11 +12,29 @@
 #include "save.hpp"
 
 using namespace mdt;
+#ifdef MDT_BENCH  // linked into the console benchmark (bench/bench_3ds.cpp), which calls it
+#define main mdt_host_test_main
+#endif
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; std::printf("FAIL %s:%d: ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } else { std::printf("PASS "); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
 
 static std::string romfs = "romfs";
+
+// saves written by earlier releases (tests/fixtures); the console benchmark embeds them
+#ifdef MDT_BENCH
+#include "fixtures_gen.hpp"
+static std::vector<uint8_t> fixture(const char* name) {
+    for (const auto& f : kFixtures)
+        if (!std::strcmp(f.name, name)) return std::vector<uint8_t>(f.data, f.data + f.size);
+    return {};
+}
+#else
+static std::vector<uint8_t> fixture(const char* name) {
+    std::ifstream f(std::string("tests/fixtures/") + name, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+}
+#endif
 
 static void emptyMap(Game& g, int w, int h) {
     g.width = w; g.height = h;
@@ -533,8 +552,7 @@ static void testLiquids() {
 }
 
 static void testLegacySaveV1() {
-    std::ifstream f("tests/fixtures/save_v1_0.2.sav", std::ios::binary);
-    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> d = fixture("save_v1_0.2.sav");
     Game g;
     bool ok = !d.empty() && loadGame(g, d);
     CHECK(ok, "0.2 save (format 1, %zu bytes) still loads", d.size());
@@ -653,8 +671,7 @@ static void testLiquidsLot1() {
 }
 
 static void testSaveV2From03() {
-    std::ifstream f("tests/fixtures/save_v2_0.3.sav", std::ios::binary);
-    std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<uint8_t> d = fixture("save_v2_0.3.sav");
     Game g;
     bool ok = !d.empty() && loadGame(g, d);
     CHECK(ok, "0.3 save (format 2, 84-block table) loads in this build (%d blocks)", (int)BLOCK_COUNT);

@@ -38,11 +38,14 @@ Un programme Homebrew distinct du jeu, construit depuis les mêmes sources et la
    - part des images au-delà de 16,7 et 33 ms ;
    - simulation et dessin CPU (moyenne et max), attente de la synchronisation verticale ;
    - simulation par phase (énergie, bâtiments, chemins, unités, projectiles, feux et effets) ;
-   - dessin par partie : monde, HUD, écran du bas ;
+   - dessin par partie : monde, HUD, écran du bas, avec le nombre d'appels de dessin de chacun et le nombre de morceaux de sol rendus ;
    - temps GPU (`C3D_GetDrawingTime`) ;
    - nombre de bâtiments, unités, projectiles et feux ;
    - pic de tas.
-5. **Mémoire** : tas utilisé après l'initialisation et à la fin, mémoire libre restante.
+5. **Coût des appels de dessin** (après les chargements) :
+   - temps CPU par appel pour un sprite, un sprite teinté, un changement de texture à chaque appel, un rectangle, une ligne de texte et un calque 128 × 128 ;
+   - sens de stockage des calques, mesuré au démarrage.
+6. **Mémoire** : tas utilisé après l'initialisation et à la fin, mémoire libre restante.
 
 ## Construction
 - `make bench` dans le conteneur devkitARM, ou `sh tools/build_docker.sh cia bench`.
@@ -83,3 +86,22 @@ Un programme Homebrew distinct du jeu, construit depuis les mêmes sources et la
   - Correctif 2 : l'atlas est regroupé par usage, monde d'un côté et interface de l'autre. Les objets sur les tapis ont leur copie dans la feuille du monde.
 - **Unités et projectiles** : test d'obstacle au sol direct sur la grille, recherche de cibles bornée et sans doublon, tri de séparation supprimé. Callgrind : −38 % d'instructions sur la scène de combat, −35 % sur les unités.
 - La v3 du benchmark déplace le joueur pendant les mesures et découpe le dessin en monde, HUD et écran du bas.
+
+### Old 3DS XL, 30/11/2026, v3 (`docs/bench/2026-11-30_old3dsxl_v3.txt`)
+- Le correctif des rectangles (texel blanc) n'a presque rien changé : Ground Zero dessine en 9,35 ms au lieu de 9,58.
+- **Dessin par partie** :
+  - le monde coûte 4,9 ms à l'arrêt et 7,6 ms en vol sur Ground Zero, 10 ms sur la base industrielle et 9,2 ms en traversant Ruinous Shores (48 FPS) ;
+  - le HUD de Ground Zero coûte 3,1 ms (objectifs) ;
+  - l'écran du bas coûte 1,4 ms, et 7,3 ms avec la minimap ouverte (42,7 FPS).
+- Sur PC, on compte environ 210 appels pour le HUD de Ground Zero et 133 pour l'écran du bas. Cela fait 10 à 15 µs par appel sur console, beaucoup plus que prévu. La v4 mesure ce coût directement.
+
+### Corrections qui en découlent (à vérifier avec la v4)
+- **Cache du sol** :
+  - le terrain statique (sol, minerai, ombres et corps des murs, décor) est rendu une fois dans des textures de 8 × 8 cases (128 × 128 pixels, en VRAM, en mémoire linéaire si la VRAM manque) ;
+  - chaque image dessine une quinzaine de ces textures au lieu d'environ 500 sprites ;
+  - les morceaux autour de la vue sont préparés à l'avance, deux par image ;
+  - un morceau n'est affiché qu'à partir de l'image suivant son rendu ; si un morceau visible manque, l'image dessine le terrain directement, comme avant ;
+  - le sens des lignes dans ces textures est mesuré au démarrage (`calibrateLayers`).
+- **Minimap** : ses segments sont dessinés dans une texture, une part par image, puis affichés d'un bloc.
+- **Contrôle** : `tests/run_scenes.sh` enregistre 51 vues (3 cartes, vol, téléportation, bord de carte, minimap) avec et sans cache. `tools/compare_shots.py` exige des images identiques au pixel près : 0 différence.
+- **Texte** : recherche directe des glyphes ASCII.

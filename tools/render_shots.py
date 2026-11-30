@@ -101,7 +101,12 @@ def raster_sprite(cur, atlas, c):
     alpha = tex[..., 3] * col[3] * inside
     dst = cur[py0:py1, px0:px1]
     dst[..., :3] = dst[..., :3] * (1 - alpha[..., None]) + rgb * alpha[..., None]
-    dst[..., 3] = np.maximum(dst[..., 3], alpha)
+    dst[..., 3] = comp_alpha(dst[..., 3], alpha)
+
+
+def comp_alpha(d, a):
+    """Destination alpha: screens keep the max (only colour matters there); layers use "over"."""
+    return a + d * (1 - a) if OVER_ALPHA else np.maximum(d, a)
 
 
 def rgba(c):
@@ -138,21 +143,32 @@ def overlay_pil(cur, draw_fn):
     src = np.asarray(layer).astype(np.float32) / 255
     a = src[..., 3:4]
     cur[..., :3] = cur[..., :3] * (1 - a) + src[..., :3] * a
-    cur[..., 3:4] = np.maximum(cur[..., 3:4], a)
+    cur[..., 3:4] = comp_alpha(cur[..., 3:4], a)
 
 
-def render(cmds, atlas):
-    screens = {0: np.zeros((240, 400, 4), np.float32), 1: np.zeros((240, 320, 4), np.float32)}
-    cur = None
+def draw_ops(cur, cmds, atlas):
+    """Draw commands onto one target (a screen or an off-screen layer)."""
     for c in cmds:
         op = c["op"]
-        if op == "begin":
-            cur = screens[c["screen"]]
+        if op == "clear":
             cur[...] = np.array(rgba(c["color"]), np.float32) / 255
-            continue
-        if cur is None:
-            continue
-        if op == "sprite":
+        elif op == "layer":
+            # gfx::layerBegin..layerDraw: the layer's own commands on its texture, then the texture's
+            # top-left w x h pixels drawn at x, y (GPU_NEAREST, whole pixels). Inside the layer the
+            # alpha channel composites as "over" (backend layerBlend)
+            tex = np.zeros((c["th"], c["tw"], 4), np.float32)
+            draw_layer(tex, c["ops"], atlas)
+            x, y, w, h = int(round(c["x"])), int(round(c["y"])), c["w"], c["h"]
+            sx0, sy0 = max(0, -x), max(0, -y)
+            dx0, dy0 = max(0, x), max(0, y)
+            dx1, dy1 = min(cur.shape[1], x + w), min(cur.shape[0], y + h)
+            if dx0 < dx1 and dy0 < dy1:
+                src = tex[sy0:sy0 + dy1 - dy0, sx0:sx0 + dx1 - dx0]
+                a = src[..., 3:4]
+                d = cur[dy0:dy1, dx0:dx1]
+                d[..., :3] = d[..., :3] * (1 - a) + src[..., :3] * a
+                d[..., 3:4] = np.maximum(d[..., 3:4], a)
+        elif op == "sprite":
             raster_sprite(cur, atlas, c)
         elif op == "rect":
             x0, y0 = max(0, int(c["x"])), max(0, int(c["y"]))
@@ -161,7 +177,7 @@ def render(cmds, atlas):
                 col = np.array(rgba(c["color"]), np.float32) / 255
                 d = cur[y0:y1, x0:x1]
                 d[..., :3] = d[..., :3] * (1 - col[3]) + col[:3] * col[3]
-                d[..., 3] = np.maximum(d[..., 3], col[3])
+                d[..., 3] = comp_alpha(d[..., 3], col[3])
         elif op == "line":
             overlay_pil(cur, lambda d: d.line([c["x0"], c["y0"], c["x1"], c["y1"]], fill=rgba(c["color"]),
                                               width=max(1, int(round(c["w"])))))
@@ -176,6 +192,35 @@ def render(cmds, atlas):
                     d.text((x, y), ln, font=f, fill=rgba(c["color"]))
                     y += 30 * c["scale"]
             overlay_pil(cur, txt)
+
+
+def draw_layer(tex, cmds, atlas):
+    global OVER_ALPHA
+    OVER_ALPHA = True
+    try:
+        draw_ops(tex, cmds, atlas)
+    finally:
+        OVER_ALPHA = False
+
+
+OVER_ALPHA = False
+
+
+def render(cmds, atlas):
+    screens = {0: np.zeros((240, 400, 4), np.float32), 1: np.zeros((240, 320, 4), np.float32)}
+    cur = None
+    chunk = []
+    for c in cmds:
+        if c["op"] == "begin":
+            if cur is not None:
+                draw_ops(cur, chunk, atlas)
+            chunk = []
+            cur = screens[c["screen"]]
+            cur[...] = np.array(rgba(c["color"]), np.float32) / 255
+        elif cur is not None:
+            chunk.append(c)
+    if cur is not None:
+        draw_ops(cur, chunk, atlas)
     return {k: Image.fromarray((np.clip(v, 0, 1) * 255).astype(np.uint8)) for k, v in screens.items()}
 
 

@@ -470,6 +470,7 @@ void App::updatePause(const Input& in) {
 void App::buildMinimap() {
     Game& g = game;
     miniRuns.clear();
+    miniPending = 0;  // redraw the layer
     if (g.width <= 0 || g.height <= 0) return;
     const float W = 312, H = 185;  // area under the top bar, above the placement bar
     miniScale = std::fmin(W / g.width, H / g.height);
@@ -499,10 +500,32 @@ void App::buildMinimap() {
     }
 }
 
+// Runs are drawn into a layer (origin: screen point 4, 24), a share per frame, then shown from the
+// next frame: thousands of rectangles per frame cost the bottom screen 7 ms on an Old 3DS.
+static constexpr int kMiniLX = 4, kMiniLY = 24, kMiniLW = 312, kMiniLH = 186;
+static float miniRunH(float scale) { return std::fmax(1.f, std::ceil(scale * (scale >= 1 ? 1 : std::ceil(1.f / scale)))); }
+
+void App::prepareMinimapLayer() {
+    if (miniSerial != game.mapSerial) { miniSerial = game.mapSerial; miniFront = -1; }  // never show another map
+    if (!minimap || miniPending < 0 || miniLayerFailed) return;
+    int back = miniFront == kMiniSlot ? kMiniSlot + 1 : kMiniSlot;
+    if (!gfx::layerBegin(back, kMiniLW, kMiniLH, miniPending == 0, 0x00000000)) { miniLayerFailed = true; miniFront = -1; return; }
+    size_t n = miniRuns.size(), share = std::max<size_t>(600, n / 6 + 1), end = std::min(n, (size_t)miniPending + share);
+    float h = miniRunH(miniScale);
+    for (size_t i = miniPending; i < end; i++) {
+        const MiniRun& r = miniRuns[i];
+        gfx::rect(r.x - kMiniLX, r.y - kMiniLY, r.w, h, (r.color << 8) | 0xff);
+    }
+    gfx::layerEnd();
+    if (end >= n) { miniFront = back; miniReady = drawFrame; miniPending = -1; }
+    else miniPending = (int)end;
+}
+
 void App::drawMinimap() {
     Game& g = game;
     pane(2, 22, 316, 189);
-    for (auto& r : miniRuns) gfx::rect(r.x, r.y, r.w, std::fmax(1.f, std::ceil(miniScale * (miniScale >= 1 ? 1 : std::ceil(1.f / miniScale)))), (r.color << 8) | 0xff);
+    if (miniFront >= 0 && miniReady < drawFrame) gfx::layerDraw(miniFront, kMiniLX, kMiniLY, kMiniLW, kMiniLH);
+    else for (auto& r : miniRuns) gfx::rect(r.x, r.y, r.w, miniRunH(miniScale), (r.color << 8) | 0xff);
     for (auto& u : g.units) {  // units: team-coloured dots
         if (!u.alive) continue;
         float x = miniX0 + u.x / tilesize * miniScale, y = miniY0 - u.y / tilesize * miniScale;
@@ -1600,36 +1623,33 @@ void App::drawInner() {
     if (screen == Screen::Menu) { drawMenu(); return; }
     if (screen == Screen::Database) { drawDatabaseTop(); drawDatabaseBottom(); return; }
     if (screen == Screen::Research) { drawResearchTop(); drawResearchBottom(); return; }
-    uint64_t t0 = drawClock ? drawClock() : 0;
+    drawFrame++;
+    prepareMinimapLayer();
+    uint64_t t0 = drawClock ? drawClock() : 0; uint32_t n0 = gfx::drawCalls;
     drawWorld();
-    uint64_t t1 = drawClock ? drawClock() : 0;
+    uint64_t t1 = drawClock ? drawClock() : 0; uint32_t n1 = gfx::drawCalls;
     if (!hideHud) drawHud();
-    uint64_t t2 = drawClock ? drawClock() : 0;
+    uint64_t t2 = drawClock ? drawClock() : 0; uint32_t n2 = gfx::drawCalls;
     drawBottom();
     if (drawClock) { uint64_t t3 = drawClock(); drawUs[0] += t1 - t0; drawUs[1] += t2 - t1; drawUs[2] += t3 - t2; }
+    drawCallsPart[0] += n1 - n0; drawCallsPart[1] += n2 - n1; drawCallsPart[2] += gfx::drawCalls - n2;
 }
 
-void App::drawWorld() {
-    Game& g = game;
-    gfx::begin(gfx::Top, 0x000000ff);
-    float halfW = gfx::TopW / 2.f / kZoom, halfH = gfx::H / 2.f / kZoom;
-    int x0 = std::max(0, (int)std::floor((camX - halfW) / tilesize) - 1);
-    int x1 = std::min(g.width - 1, (int)std::ceil((camX + halfW) / tilesize) + 1);
-    int y0 = std::max(0, (int)std::floor((camY - halfH) / tilesize) - 1);
-    int y1 = std::min(g.height - 1, (int)std::ceil((camY + halfH) / tilesize) + 1);
+// Static terrain of tiles [x0..x1] x [y0..y1]: floor and ore, then every wall shadow and the wall /
+// prop bodies (Layer order of StaticWall / TreeBlock), with a margin of em tiles for sprites larger
+// than one tile. World point (bx, by) lands on target pixel (ox, oy). Drawn on the screen directly,
+// or into a floor chunk layer: both give the same pixels (whole-pixel positions, same order).
+static void drawTerrain(Game& g, int em, int x0, int y0, int x1, int y1, float bx, float by, float ox, float oy) {
+    auto at = [&](int x, int y, float& sx, float& sy) { sx = (x * tilesize - bx) * kZoom + ox; sy = oy - (y * tilesize - by) * kZoom; };
     float sx, sy;
-    // floor + ore overlay
     for (int y = y0; y <= y1; y++)
         for (int x = x0; x <= x1; x++) {
             Tile& t = g.tiles[y * g.width + x];
-            worldToScreen(*this, x * tilesize, y * tilesize, sx, sy);
+            at(x, y, sx, sy);
             int fs = variantSprite(kBlocks[t.floor], x, y);
             if (fs >= 0) gfx::sprite(fs, sx, sy);
             if (t.ore) { int os = variantSprite(kBlocks[t.ore], x, y); if (os >= 0) gfx::sprite(os, sx, sy); }
         }
-    // static walls, props: every shadow first, then the bodies (Layer order of
-    // StaticWall/TreeBlock), with a margin covering sprites larger than one tile
-    int em = envMargin();
     int ex0 = std::max(0, x0 - em), ex1 = std::min(g.width - 1, x1 + em);
     int ey0 = std::max(0, y0 - em), ey1 = std::min(g.height - 1, y1 + em);
     for (int pass = 0; pass < 2; pass++)
@@ -1638,7 +1658,7 @@ void App::drawWorld() {
                 Tile& t = g.tiles[y * g.width + x];
                 if (!t.env) continue;
                 const BlockDef& d = kBlocks[t.env];
-                worldToScreen(*this, x * tilesize, y * tilesize, sx, sy);
+                at(x, y, sx, sy);
                 if (pass == 0) {
                     if (d.sprExtra >= 0 && d.type == BType::StaticWall && gfx::spriteW(d.sprExtra) > 16)
                         gfx::sprite(d.sprExtra, sx, sy, 0, 1, 1, 0x00000080, 1);
@@ -1650,6 +1670,97 @@ void App::drawWorld() {
                     gfx::sprite(s, sx, sy, rot);
                 }
             }
+}
+
+// chunk (cx, cy) covers tiles [cx*8, cx*8+7] x [cy*8, cy*8+7]; its layer's top-left pixel is the
+// world point (cx*8*tilesize - tilesize/2, (cy*8+8)*tilesize - tilesize/2)
+static float chunkLeft(int cx) { return cx * App::kChunkTiles * tilesize - tilesize / 2; }
+static float chunkTop(int cy) { return (cy + 1) * App::kChunkTiles * tilesize - tilesize / 2; }
+static constexpr int kChunkPx = App::kChunkTiles * 16;
+
+int App::chunkSlot(int cx, int cy) const {
+    for (int i = 0; i < kChunkSlots; i++) if (chunks[i].cx == cx && chunks[i].cy == cy) return i;
+    return -1;
+}
+
+// Renders the chunks the view needs (all of them) and those around it (two per frame). True when
+// every visible chunk was ready before this frame: chunks rendered this frame are only drawn from
+// the next one, after the GPU has finished them.
+bool App::updateFloorCache(int cx0, int cy0, int cx1, int cy1) {
+    Game& g = game;
+    if (chunkSerial != g.mapSerial || chunkW != g.width || chunkH != g.height) {
+        for (auto& c : chunks) c = FloorChunk{};
+        chunkSerial = g.mapSerial; chunkW = g.width; chunkH = g.height;
+        g.envChanged.clear();
+    }
+    int em = envMargin();
+    for (int t : g.envChanged) {  // props replaced by a building: every chunk their sprite may reach
+        int tx = t % std::max(1, g.width), ty = t / std::max(1, g.width);
+        for (auto& c : chunks)
+            if (c.cx >= 0 && tx + em >= c.cx * kChunkTiles && tx - em < (c.cx + 1) * kChunkTiles &&
+                ty + em >= c.cy * kChunkTiles && ty - em < (c.cy + 1) * kChunkTiles) c = FloorChunk{};
+    }
+    g.envChanged.clear();
+    int ncx = (g.width + kChunkTiles - 1) / kChunkTiles, ncy = (g.height + kChunkTiles - 1) / kChunkTiles;
+    int rx0 = std::max(0, cx0 - 1), rx1 = std::min(ncx - 1, cx1 + 1), ry0 = std::max(0, cy0 - 1), ry1 = std::min(ncy - 1, cy1 + 1);
+    for (auto& c : chunks)
+        if (c.cx >= rx0 && c.cx <= rx1 && c.cy >= ry0 && c.cy <= ry1) c.used = drawFrame;
+    auto render = [&](int cx, int cy) {
+        int slot = -1;
+        for (int i = 0; i < kChunkSlots; i++)  // free slot, else the least recently used outside the ring
+            if (chunks[i].used != drawFrame && (slot < 0 || chunks[i].used < chunks[slot].used)) slot = i;
+        if (slot < 0) return false;
+        int tx0 = cx * kChunkTiles, ty0 = cy * kChunkTiles;
+        if (!gfx::layerBegin(slot, kChunkPx, kChunkPx, true, 0x000000ff)) { floorCache = false; return false; }
+        drawTerrain(g, em, tx0, ty0, std::min(g.width - 1, tx0 + kChunkTiles - 1), std::min(g.height - 1, ty0 + kChunkTiles - 1),
+                    chunkLeft(cx), chunkTop(cy), 0, 0);
+        gfx::layerEnd();
+        chunks[slot] = {cx, cy, drawFrame, drawFrame};
+        chunkRenders++;
+        return true;
+    };
+    bool allReady = true;
+    for (int cy = std::max(0, cy0); cy <= std::min(ncy - 1, cy1); cy++)
+        for (int cx = std::max(0, cx0); cx <= std::min(ncx - 1, cx1); cx++) {
+            int s = chunkSlot(cx, cy);
+            if (s >= 0 && chunks[s].ready < drawFrame) continue;
+            allReady = false;
+            if (s < 0 && !render(cx, cy)) return false;
+        }
+    int budget = 2;
+    for (int cy = ry0; cy <= ry1 && budget > 0; cy++)
+        for (int cx = rx0; cx <= rx1 && budget > 0; cx++)
+            if (chunkSlot(cx, cy) < 0) { if (!render(cx, cy)) return false; budget--; }
+    return allReady;
+}
+
+void App::drawWorld() {
+    Game& g = game;
+    float halfW = gfx::TopW / 2.f / kZoom, halfH = gfx::H / 2.f / kZoom;
+    int x0 = std::max(0, (int)std::floor((camX - halfW) / tilesize) - 1);
+    int x1 = std::min(g.width - 1, (int)std::ceil((camX + halfW) / tilesize) + 1);
+    int y0 = std::max(0, (int)std::floor((camY - halfH) / tilesize) - 1);
+    int y1 = std::min(g.height - 1, (int)std::ceil((camY + halfH) / tilesize) + 1);
+    float sx, sy;
+    float bx = gfx::snapEnabled ? std::floor(camX * kZoom + 0.5f) / kZoom : camX;  // as worldToScreen
+    float by = gfx::snapEnabled ? std::floor(camY * kZoom + 0.5f) / kZoom : camY;
+    // chunks touching the view: world x in [bx - halfW, bx + halfW] (chunk cx spans 64 world units from chunkLeft)
+    auto chunkOf = [](float w) { return (int)std::floor((w + tilesize / 2) / (kChunkTiles * tilesize)); };
+    int cx0 = chunkOf(bx - halfW), cx1 = chunkOf(bx + halfW), cy0 = chunkOf(by - halfH), cy1 = chunkOf(by + halfH);
+    // whole-pixel positions only: the control scenes that turn snapping off draw directly
+    bool cached = floorCache && gfx::snapEnabled && g.width > 0 && updateFloorCache(cx0, cy0, cx1, cy1);
+    gfx::begin(gfx::Top, 0x000000ff);
+    if (cached) {
+        for (int cy = std::max(0, cy0); cy <= cy1; cy++)
+            for (int cx = std::max(0, cx0); cx <= cx1; cx++) {
+                int s = chunkSlot(cx, cy);
+                if (s < 0) continue;  // outside the map
+                worldToScreen(*this, chunkLeft(cx), chunkTop(cy), sx, sy);
+                gfx::layerDraw(s, sx, sy, kChunkPx, kChunkPx);
+            }
+    } else if (g.width > 0) {
+        drawTerrain(g, envMargin(), x0, y0, x1, y1, bx, by, gfx::TopW / 2.f, gfx::H / 2.f);
+    }
     // conveyor joints under the blocks (Conveyor.draw at Layer.blockUnder)
     for (int y = y0 - 1; y <= y1 + 1; y++)
         for (int x = x0 - 1; x <= x1 + 1; x++) {

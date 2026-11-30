@@ -24,6 +24,17 @@ float sysTextWidth(const char* str, float scale);
 // Mindustry Tex 9-patch drawable (mdt::ui::Nine) stretched over a rectangle
 void nine(int which, float x, float y, float w, float h, uint32_t color = 0xffffffff);
 int spriteW(int id);
+// Off-screen layers (render to texture), for content that changes rarely: the static terrain and
+// the minimap. Begin/end before the frame's first begin(). Inside, coordinates are the layer's own
+// pixels (origin top-left, y down) and every draw call works as on a screen. layerBegin returns false
+// when the layer cannot be created (no memory): draw directly then. clear: 0 keeps the content.
+bool layerBegin(int slot, int w, int h, bool clear, uint32_t clearColor = 0);
+void layerEnd();
+// draw the layer's top-left w x h pixels with their top-left corner at (x, y)
+void layerDraw(int slot, float x, float y, int w, int h);
+constexpr int kLayerSlots = 48;
+// draw calls issued (sprite, rect, line), for the benchmark
+inline uint32_t drawCalls = 0;
 int spriteH(int id);
 
 inline void rectLine(float x, float y, float w, float h, float t, uint32_t c) {

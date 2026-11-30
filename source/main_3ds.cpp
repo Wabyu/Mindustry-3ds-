@@ -24,12 +24,42 @@ C2D_Image solid[MDT_SHEET_COUNT];
 Tex3DS_SubTexture solidSub[MDT_SHEET_COUNT];
 C3D_Tex* boundTex = nullptr;
 
+// Off-screen layers: a texture with a render target each, created on first use
+struct Layer { C3D_Tex tex; C3D_RenderTarget* target = nullptr; Tex3DS_SubTexture sub; int w = 0, h = 0; bool failed = false; };
+Layer layers[gfx::kLayerSlots];
+bool inLayer = false;
+// Whether texture row 0 (v = 0) holds the bottom of what was drawn into a render target, as
+// for t3x sprites (subtexture top = 1). Measured once at start-up (calibrateLayers).
+bool layerUpright = true;
+const char* layerCalibration = "not run";
+
+void defaultBlend() {
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+}
+// inside a layer the alpha channel composites as "over" (a + d(1 - a)): an opaque floor stays opaque
+// under a translucent shadow, so the layer drawn on the screen gives the same pixels as direct drawing
+void layerBlend() {
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ONE_MINUS_SRC_ALPHA);
+}
+int pow2(int v) { int p = 8; while (p < v) p <<= 1; return p; }
+bool createLayer(Layer& L, int w, int h) {
+    int tw = pow2(w), th = pow2(h);
+    if (!C3D_TexInitVRAM(&L.tex, tw, th, GPU_RGBA8) && !C3D_TexInit(&L.tex, tw, th, GPU_RGBA8)) { L.failed = true; return false; }
+    C3D_TexSetFilter(&L.tex, GPU_NEAREST, GPU_NEAREST);
+    C3D_TexSetWrap(&L.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    L.target = C3D_RenderTargetCreateFromTex(&L.tex, GPU_TEXFACE_2D, 0, -1);
+    if (!L.target) { C3D_TexDelete(&L.tex); L.failed = true; return false; }
+    L.w = tw; L.h = th;
+    return true;
+}
+
 u32 col(uint32_t c) { return C2D_Color32((c >> 24) & 0xff, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff); }
 }
 
 namespace gfx {
 
 void begin(Screen s, uint32_t clear) {
+    if (inLayer) layerEnd();
     current = s;
     C2D_TargetClear(targets[s], col(clear));
     C2D_SceneBegin(targets[s]);
@@ -45,6 +75,7 @@ void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t co
     p.depth = 0.5f;
     p.angle = q.angle;
     boundTex = img.tex;
+    drawCalls++;
     if (color == 0xffffffff && blend == 0) {
         C2D_DrawImage(img, &p, nullptr);
     } else {
@@ -63,6 +94,7 @@ static void solidQuad(float x, float y, float w, float h, float angle, uint32_t 
     const C2D_Image& img = solidImage();
     if (!img.tex) { C2D_DrawRectSolid(x - w / 2, y - h / 2, 0.5f, w, h, col(c)); return; }
     boundTex = img.tex;
+    drawCalls++;
     C2D_DrawParams p;
     p.pos.x = x; p.pos.y = y; p.pos.w = w; p.pos.h = h;
     p.center.x = w / 2; p.center.y = h / 2;
@@ -97,6 +129,41 @@ float sysTextWidth(const char* str, float scale) {
     float w = 0, h = 0;
     C2D_TextGetDimensions(&t, scale, scale, &w, &h);
     return w;
+}
+
+bool layerBegin(int slot, int w, int h, bool clear, uint32_t clearColor) {
+    if (slot < 0 || slot >= kLayerSlots) return false;
+    Layer& L = layers[slot];
+    if (!L.target && (L.failed || !createLayer(L, w, h))) return false;
+    if (w > L.w || h > L.h) return false;
+    if (inLayer) C2D_Flush();
+    if (clear) C2D_TargetClear(L.target, col(clearColor));
+    C2D_SceneBegin(L.target);
+    if (!inLayer) layerBlend();
+    inLayer = true;
+    return true;
+}
+
+void layerEnd() {
+    if (!inLayer) return;
+    C2D_Flush();
+    defaultBlend();
+    inLayer = false;
+}
+
+void layerDraw(int slot, float x, float y, int w, int h) {
+    if (slot < 0 || slot >= kLayerSlots || !layers[slot].target) return;
+    Layer& L = layers[slot];
+    // the w x h top-left part of what was drawn, whichever way the GPU stored the rows
+    float u1 = (float)w / L.w, vh = (float)h / L.h;
+    L.sub.width = (u16)w; L.sub.height = (u16)h;
+    L.sub.left = 0; L.sub.right = u1;
+    if (layerUpright) { L.sub.top = 1.f; L.sub.bottom = 1.f - vh; }
+    else { L.sub.top = 0.f; L.sub.bottom = vh; }
+    C2D_Image img = {&L.tex, &L.sub};
+    boundTex = img.tex;
+    drawCalls++;
+    C2D_DrawImageAt(img, x, y, 0.5f, nullptr, 1.f, 1.f);
 }
 
 int spriteW(int id) { return (id >= 0 && id < MDT_SPRITE_COUNT) ? kSpriteRefs[id][2] : 0; }
@@ -162,6 +229,7 @@ extern "C" { u32 __stacksize__ = 256 * 1024; }
 // ---------------------------------------------------------------- backend (shared with the benchmark)
 namespace backend {
 bool assetsOk = false;
+void calibrateLayers();
 bool init() {
     romfsInit();
     cfguInit();
@@ -192,8 +260,38 @@ bool init() {
         solidSub[s].left = cu - du; solidSub[s].right = cu + du; solidSub[s].top = cv - dv; solidSub[s].bottom = cv + dv;
         solid[s].tex = images[id].tex; solid[s].subtex = &solidSub[s];
     }
+    calibrateLayers();
     return assetsOk;
 }
+// Draws red over the top half and blue over the bottom half of a small render target, waits for
+// the GPU and reads texture row 0 back: blue means row 0 is the bottom (t3x convention, upright).
+void calibrateLayers() {
+    C3D_Tex tex;
+    if (!C3D_TexInit(&tex, 64, 64, GPU_RGBA8)) { layerCalibration = "no memory (assumed upright)"; return; }
+    C3D_RenderTarget* t = C3D_RenderTargetCreateFromTex(&tex, GPU_TEXFACE_2D, 0, -1);
+    if (!t) { C3D_TexDelete(&tex); layerCalibration = "no target (assumed upright)"; return; }
+    std::memset(tex.data, 0, tex.size);
+    GSPGPU_FlushDataCache(tex.data, tex.size);
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C2D_TargetClear(t, C2D_Color32(0, 0, 0, 255));
+    C2D_SceneBegin(t);
+    C2D_DrawRectSolid(0, 0, 0.5f, 64, 32, C2D_Color32(255, 0, 0, 255));
+    C2D_DrawRectSolid(0, 32, 0.5f, 64, 32, C2D_Color32(0, 0, 255, 255));
+    C3D_FrameEnd(0);
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);  // waits for the frame above
+    C3D_FrameEnd(0);
+    gspWaitForP3D();
+    GSPGPU_InvalidateDataCache(tex.data, tex.size);
+    const u32* px = (const u32*)tex.data;  // GPU_RGBA8: R in bits 24-31, B in bits 8-15
+    u32 first = px[0], last = px[64 * 64 - 1];
+    int r0 = (first >> 24) & 0xff, b0 = (first >> 8) & 0xff, r1 = (last >> 24) & 0xff, b1 = (last >> 8) & 0xff;
+    if (b0 > 128 && r0 < 128 && r1 > 128 && b1 < 128) { layerUpright = true; layerCalibration = "row 0 = bottom (upright)"; }
+    else if (r0 > 128 && b0 < 128 && b1 > 128 && r1 < 128) { layerUpright = false; layerCalibration = "row 0 = top (flipped)"; }
+    else { layerUpright = true; layerCalibration = "unreadable (assumed upright)"; }
+    C3D_RenderTargetDelete(t);
+    C3D_TexDelete(&tex);
+}
+const char* layerInfo() { return layerCalibration; }
 void shutdown() {
     C2D_TextBufDelete(textBuf);
     for (int s = 0; s < MDT_SHEET_COUNT; s++) if (sheets[s]) C2D_SpriteSheetFree(sheets[s]);

@@ -15,9 +15,20 @@ std::string romfs = "romfs";
 std::string data = "build/host/data";
 std::string lang = "fr";
 bool recording = false;
+bool layers = true;  // false: layerBegin fails, as when the 3DS is out of memory
 }
 
-static void emit(const std::string& s) { if (hostgfx::recording) { hostgfx::out += s; hostgfx::out += '\n'; } }
+// layer contents: the commands drawn into each slot since its last clear, replayed (inlined) when
+// the layer is drawn on a screen, so tools/render_shots.py composes exactly what the GPU would
+static std::vector<std::string> layerOps[gfx::kLayerSlots];
+static int layerSize[gfx::kLayerSlots][2];
+static int inLayer = -1;
+
+static void emit(const std::string& s) {
+    if (inLayer >= 0) { layerOps[inLayer].push_back(s); return; }
+    if (hostgfx::recording) { hostgfx::out += s; hostgfx::out += '\n'; }
+}
+static bool capturing() { return hostgfx::recording || inLayer >= 0; }
 
 static std::string esc(const char* s) {
     std::string r;
@@ -31,10 +42,12 @@ static std::string esc(const char* s) {
 
 namespace gfx {
 void begin(Screen s, uint32_t clear) {
+    inLayer = -1;
     char b[96]; std::snprintf(b, sizeof b, "{\"op\":\"begin\",\"screen\":%d,\"color\":%u}", (int)s, clear); emit(b);
 }
 void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t color, float blend) {
-    if (id < 0 || id >= MDT_SPRITE_COUNT || !hostgfx::recording) return;
+    drawCalls++;
+    if (id < 0 || id >= MDT_SPRITE_COUNT || !capturing()) return;
     // record the exact C2D_DrawParams the 3DS backend would send
     QuadParams q = spriteQuad(kSpriteRefs[id][2], kSpriteRefs[id][3], x, y, rot, sx, sy);
     char b[260];
@@ -43,12 +56,15 @@ void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t co
     emit(b);
 }
 void rect(float x, float y, float w, float h, uint32_t c) {
-    if (!hostgfx::recording) return;
+    drawCalls++;
+    if (!capturing()) return;
     snapRect(x, y, w, h);
     if (w <= 0 || h <= 0) return;
     char b[160]; std::snprintf(b, sizeof b, "{\"op\":\"rect\",\"x\":%.2f,\"y\":%.2f,\"w\":%.2f,\"h\":%.2f,\"color\":%u}", x, y, w, h, c); emit(b);
 }
 void line(float x0, float y0, float x1, float y1, float width, uint32_t c) {
+    drawCalls++;
+    if (!capturing()) return;
     char b[200]; std::snprintf(b, sizeof b, "{\"op\":\"line\",\"x0\":%.2f,\"y0\":%.2f,\"x1\":%.2f,\"y1\":%.2f,\"w\":%.2f,\"color\":%u}", x0, y0, x1, y1, width, c); emit(b);
 }
 void sysText(float x, float y, float scale, uint32_t c, const char* str, int align) {
@@ -60,6 +76,28 @@ float sysTextWidth(const char* str, float scale) {
     // system font: ~13 px advance per glyph at scale 1 (approximation for layout on host)
     int n = 0; for (const char* p = str; *p; p++) if ((*p & 0xc0) != 0x80) n++;
     return n * 13.f * scale;
+}
+bool layerBegin(int slot, int w, int h, bool clear, uint32_t clearColor) {
+    if (!hostgfx::layers || slot < 0 || slot >= kLayerSlots) return false;
+    if (layerSize[slot][0] == 0) { int p = 8; while (p < w) p <<= 1; int q = 8; while (q < h) q <<= 1; layerSize[slot][0] = p; layerSize[slot][1] = q; }
+    if (w > layerSize[slot][0] || h > layerSize[slot][1]) return false;
+    inLayer = slot;
+    if (clear) {
+        layerOps[slot].clear();
+        char b[80]; std::snprintf(b, sizeof b, "{\"op\":\"clear\",\"color\":%u}", clearColor);
+        layerOps[slot].push_back(b);
+    }
+    return true;
+}
+void layerEnd() { inLayer = -1; }
+void layerDraw(int slot, float x, float y, int w, int h) {
+    drawCalls++;
+    if (slot < 0 || slot >= kLayerSlots || layerSize[slot][0] == 0 || !hostgfx::recording) return;
+    std::string s = "{\"op\":\"layer\",\"x\":" + std::to_string(x) + ",\"y\":" + std::to_string(y) + ",\"w\":" + std::to_string(w) +
+                    ",\"h\":" + std::to_string(h) + ",\"tw\":" + std::to_string(layerSize[slot][0]) + ",\"th\":" + std::to_string(layerSize[slot][1]) + ",\"ops\":[";
+    for (size_t i = 0; i < layerOps[slot].size(); i++) { if (i) s += ','; s += layerOps[slot][i]; }
+    s += "]}";
+    emit(s);
 }
 int spriteW(int id) { return (id >= 0 && id < MDT_SPRITE_COUNT) ? kSpriteRefs[id][2] : 0; }
 int spriteH(int id) { return (id >= 0 && id < MDT_SPRITE_COUNT) ? kSpriteRefs[id][3] : 0; }

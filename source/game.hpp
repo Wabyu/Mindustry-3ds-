@@ -203,12 +203,20 @@ struct Effect { float x, y, time, life, size; uint32_t color; uint8_t kind; floa
 
 enum class GameState : uint8_t { Playing, Won, Lost };
 
+// identity of a terrain for the renderer's floor cache (App::drawWorld)
+inline uint32_t newMapSerial() { static uint32_t n = 0; return ++n; }
+
 class Game {
     std::vector<int32_t> rallyParents, rallyFrontier;
     void planRally(Unit& u, int start);
 public:
     int width = 0, height = 0;
     std::vector<Tile> tiles;
+    // static terrain (floor, ore, walls, props) identity: new for each Game and each map load.
+    // Tiles whose env changes afterwards (props replaced by a building) are listed in envChanged
+    // for the renderer, which drains it.
+    uint32_t mapSerial = newMapSerial();
+    std::vector<int> envChanged;
     std::deque<Building> builds;  // deque: references stay valid when buildings are added
     std::vector<int32_t> freeBuilds;
     std::vector<Unit> units;

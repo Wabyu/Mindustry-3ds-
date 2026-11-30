@@ -80,6 +80,21 @@ public:
     // benchmark: per-screen draw time (world, HUD, bottom screen) when drawClock is set (micros)
     uint64_t (*drawClock)() = nullptr;
     uint64_t drawUs[3] = {};
+    uint64_t drawCallsPart[3] = {};  // gfx::drawCalls per part (world, HUD, bottom screen)
+    // Floor cache: the static terrain (floor, ore, wall shadows and bodies, props) is rendered once
+    // into 128 x 128 px layers of 8 x 8 tiles (gfx layer slots 0..kChunkSlots-1) and each frame draws
+    // ~15 of them instead of ~500 sprites. Chunks around the view are rendered ahead, two per frame.
+    static constexpr int kChunkTiles = 8, kChunkSlots = 40, kMiniSlot = 44;
+    struct FloorChunk { int cx = -1, cy = -1; uint32_t ready = 0, used = 0; };
+    bool floorCache = true;
+    FloorChunk chunks[kChunkSlots];
+    uint32_t chunkSerial = 0, drawFrame = 0, chunkRenders = 0;
+    int chunkW = 0, chunkH = 0;
+    bool updateFloorCache(int cx0, int cy0, int cx1, int cy1);
+    int chunkSlot(int cx, int cy) const;
+    // minimap layer: runs drawn progressively into the back slot, shown from the front slot
+    int miniFront = -1, miniPending = -1; uint32_t miniReady = 0, miniSerial = 0; bool miniLayerFailed = false;
+    void prepareMinimapLayer();
     struct Perf { uint64_t windowStart = 0, simUs = 0, drawUs = 0; int frames = 0; float fps = 0, simMs = 0, drawMs = 0; } perf;  // control scenes: world only
     std::string toast; float toastTime = 0;
     int lastPlaceX = -9999, lastPlaceY = -9999;

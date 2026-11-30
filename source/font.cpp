@@ -20,7 +20,7 @@ static uint32_t nextCp(const char*& p) {
     return cp;
 }
 
-static const Glyph* find(const FontSize& f, uint32_t cp) {
+static const Glyph* search(const FontSize& f, uint32_t cp) {
     int lo = 0, hi = f.count - 1;
     while (lo <= hi) {
         int mid = (lo + hi) / 2;
@@ -28,6 +28,21 @@ static const Glyph* find(const FontSize& f, uint32_t cp) {
         if (f.glyphs[mid].cp < cp) lo = mid + 1; else hi = mid - 1;
     }
     return nullptr;
+}
+
+// ASCII glyphs by direct index (text is mostly ASCII: three lookups per character otherwise)
+static const Glyph* find(const FontSize& f, uint32_t cp) {
+    static int16_t ascii[kFontCount][128];
+    static bool built[kFontCount];
+    if (cp >= 128) return search(f, cp);
+    int fi = (int)(&f - kFont);
+    if (fi < 0 || fi >= kFontCount) return search(f, cp);
+    if (!built[fi]) {
+        for (int c = 0; c < 128; c++) { const Glyph* g = search(f, c); ascii[fi][c] = g ? (int16_t)(g - f.glyphs) : -1; }
+        built[fi] = true;
+    }
+    int k = ascii[fi][cp];
+    return k >= 0 ? &f.glyphs[k] : nullptr;
 }
 
 // scale of the old system-font calls -> nearest rasterised pixel size (system font: ~26 px at scale 1)

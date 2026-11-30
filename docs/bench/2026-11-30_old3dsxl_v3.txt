@@ -1,0 +1,94 @@
+Mindustry 3DS benchmark  -  Old 3DS XL (ARM11 268 MHz)
+[mem] free app 0 KiB, linear 25721 KiB, VRAM 5131 KiB, heap in use 248 KiB
+[audio] NDSP ok (dspfirm.cdc present)
+[mem] after App init: heap in use 304 KiB
+[tests] 260 PASS, 0 FAIL, code 0, 26.2 s (detail: bench/tests.txt)
+[map] groundZero         256x256 ok  read 47.7 ms  load 31.4 ms  flow field 43.8 ms  (56 buildings)
+[map] frozenForest       200x200 ok  read 35.0 ms  load 18.3 ms  flow field 51.7 ms  (18 buildings)
+[map] craters            256x256 ok  read 48.1 ms  load 31.0 ms  flow field 54.6 ms  (63 buildings)
+[map] ruinousShores      300x300 ok  read 61.2 ms  load 56.9 ms  flow field 145.5 ms  (362 buildings)
+[map] stainedMountains   300x300 ok  read 58.5 ms  load 40.2 ms  flow field 147.6 ms  (25 buildings)
+[save] 43739 bytes  serialize 8.5 ms  write SD 77.6 ms ok  read SD 22.0 ms ok  load 4.6 ms ok
+[scene] Menu principal
+  FPS 59.8  frame avg 16.7 / p95 17.5 / max 18.4 ms  (>16.7 ms: 4%, >33 ms: 0%)
+  sim avg 0.06 / max 0.07 ms   draw CPU avg 5.34 / max 6.59 ms   vsync wait 10.72 ms   GPU avg 3.27 ms
+  0 buildings, 0 units, 0 bullets, 0 fires   heap max 310 KiB
+[scene] Ground Zero (carte officielle, debut)
+  FPS 59.8  frame avg 16.7 / p95 17.9 / max 18.7 ms  (>16.7 ms: 15%, >33 ms: 0%)
+  sim avg 0.65 / max 0.74 ms   draw CPU avg 9.35 / max 10.94 ms   vsync wait 5.99 ms   GPU avg 3.32 ms
+  sim by phase (ms/tick): power 0.01  buildings 0.17  flow field 0.01  units 0.08  bullets 0.05  fires+fx 0.01
+  draw by part (ms/frame): world 4.86  HUD 3.11  bottom screen 1.37
+  56 buildings, 1 units, 0 bullets, 0 fires   heap max 2034 KiB
+[scene] Ground Zero en vol (boucle autour du noyau)
+  FPS 53.3  frame avg 18.8 / p95 30.9 / max 32.6 ms  (>16.7 ms: 39%, >33 ms: 0%)
+  sim avg 0.66 / max 0.87 ms   draw CPU avg 12.05 / max 15.97 ms   vsync wait 5.28 ms   GPU avg 3.69 ms
+  sim by phase (ms/tick): power 0.01  buildings 0.16  flow field 0.01  units 0.07  bullets 0.05  fires+fx 0.01
+  draw by part (ms/frame): world 7.58  HUD 3.10  bottom screen 1.36
+  moving: loop, camera tile 129,55 -> 143,63, player flying
+  56 buildings, 1 units, 0 bullets, 0 fires   heap max 2045 KiB
+[scene] Base industrielle (2311 batiments, tapis pleins)
+  FPS 29.9  frame avg 33.4 / p95 34.8 / max 35.8 ms  (>16.7 ms: 100%, >33 ms: 27%)
+  sim avg 5.78 / max 6.67 ms   draw CPU avg 13.09 / max 14.52 ms   vsync wait 13.77 ms   GPU avg 3.23 ms
+  sim by phase (ms/tick): power 0.01  buildings 5.52  flow field 0.01  units 0.02  bullets 0.01  fires+fx 0.00
+  draw by part (ms/frame): world 10.57  HUD 1.09  bottom screen 1.41
+  2311 buildings, 0 units, 0 bullets, 0 fires   heap max 1898 KiB
+[scene] Base industrielle en mouvement (camera qui traverse)
+  FPS 29.9  frame avg 33.4 / p95 34.9 / max 35.7 ms  (>16.7 ms: 100%, >33 ms: 24%)
+  sim avg 6.07 / max 7.22 ms   draw CPU avg 12.55 / max 14.87 ms   vsync wait 13.99 ms   GPU avg 3.59 ms
+  sim by phase (ms/tick): power 0.01  buildings 5.81  flow field 0.01  units 0.02  bullets 0.01  fires+fx 0.00
+  draw by part (ms/frame): world 10.07  HUD 1.09  bottom screen 1.38
+  moving: sweep, camera tile 30,30 -> 53,44, player none (camera pan)
+  2311 buildings, 0 units, 0 bullets, 0 fires   heap max 1910 KiB
+[scene] Combat (lasers, eclairs, bouclier, feux, ~50 ennemis)
+  FPS 55.8  frame avg 17.9 / p95 33.3 / max 34.0 ms  (>16.7 ms: 8%, >33 ms: 0%)
+  sim avg 4.61 / max 14.76 ms   draw CPU avg 6.22 / max 11.52 ms   vsync wait 6.22 ms   GPU avg 3.20 ms
+  sim by phase (ms/tick): power 0.14  buildings 0.26  flow field 0.10  units 2.83  bullets 0.99  fires+fx 0.02
+  draw by part (ms/frame): world 3.55  HUD 1.29  bottom screen 1.37
+  moving: loop, camera tile 30,22 -> 32,8, player flying
+  48 buildings, 47 units, 165 bullets, 0 fires   heap max 516 KiB
+[scene] Unites (140 unites, combat sol et air)
+  FPS 58.0  frame avg 17.3 / p95 17.9 / max 34.4 ms  (>16.7 ms: 9%, >33 ms: 0%)
+  sim avg 3.98 / max 20.82 ms   draw CPU avg 6.12 / max 11.53 ms   vsync wait 6.38 ms   GPU avg 3.23 ms
+  sim by phase (ms/tick): power 0.01  buildings 0.01  flow field 0.00  units 2.40  bullets 1.23  fires+fx 0.02
+  draw by part (ms/frame): world 4.42  HUD 0.33  bottom screen 1.35
+  moving: loop, camera tile 40,30 -> 32,31, player flying
+  1 buildings, 56 units, 102 bullets, 0 fires   heap max 580 KiB
+[scene] Ruinous Shores en vol (300x300, 362 batiments)
+  FPS 48.0  frame avg 20.8 / p95 34.1 / max 35.8 ms  (>16.7 ms: 42%, >33 ms: 5%)
+  sim avg 2.32 / max 3.18 ms   draw CPU avg 11.12 / max 17.86 ms   vsync wait 6.56 ms   GPU avg 3.66 ms
+  sim by phase (ms/tick): power 0.88  buildings 0.93  flow field 0.01  units 0.10  bullets 0.07  fires+fx 0.01
+  draw by part (ms/frame): world 9.20  HUD 0.54  bottom screen 1.37
+  moving: sweep, camera tile 240,27 -> 24,27, player flying
+  362 buildings, 1 units, 0 bullets, 0 fires   heap max 2858 KiB
+[scene] Carte generee (survie, en vol)
+  FPS 59.8  frame avg 16.7 / p95 18.1 / max 19.8 ms  (>16.7 ms: 19%, >33 ms: 0%)
+  sim avg 0.40 / max 0.49 ms   draw CPU avg 8.30 / max 11.92 ms   vsync wait 7.28 ms   GPU avg 3.66 ms
+  sim by phase (ms/tick): power 0.01  buildings 0.01  flow field 0.01  units 0.03  bullets 0.01  fires+fx 0.01
+  draw by part (ms/frame): world 6.53  HUD 0.45  bottom screen 1.31
+  moving: sweep, camera tile 10,36 -> 35,47, player flying
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 459 KiB
+[scene] Carte generee + minimap ouverte
+  FPS 42.7  frame avg 23.4 / p95 31.6 / max 34.9 ms  (>16.7 ms: 100%, >33 ms: 0%)
+  sim avg 0.46 / max 4.64 ms   draw CPU avg 13.67 / max 15.79 ms   vsync wait 8.51 ms   GPU avg 4.49 ms
+  sim by phase (ms/tick): power 0.01  buildings 0.02  flow field 0.01  units 0.04  bullets 0.01  fires+fx 0.01
+  draw by part (ms/frame): world 5.95  HUD 0.45  bottom screen 7.25
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 485 KiB
+[scene] Interface : base de donnees (texte)
+  FPS 59.8  frame avg 16.7 / p95 17.1 / max 17.4 ms  (>16.7 ms: 0%, >33 ms: 0%)
+  sim avg 0.00 / max 0.01 ms   draw CPU avg 5.44 / max 5.88 ms   vsync wait 10.50 ms   GPU avg 2.16 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 480 KiB
+[scene] Interface : arbre technologique
+  FPS 59.8  frame avg 16.7 / p95 17.0 / max 17.4 ms  (>16.7 ms: 0%, >33 ms: 0%)
+  sim avg 0.00 / max 0.04 ms   draw CPU avg 3.30 / max 3.80 ms   vsync wait 12.65 ms   GPU avg 2.01 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 481 KiB
+[scene] Interface : menu pause
+  FPS 59.8  frame avg 16.7 / p95 18.4 / max 19.6 ms  (>16.7 ms: 16%, >33 ms: 0%)
+  sim avg 0.00 / max 0.00 ms   draw CPU avg 7.74 / max 9.98 ms   vsync wait 8.27 ms   GPU avg 4.08 ms
+  draw by part (ms/frame): world 5.58  HUD 0.49  bottom screen 1.65
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 479 KiB
+[scene] Interface : menu des secteurs
+  FPS 59.8  frame avg 16.7 / p95 17.4 / max 17.9 ms  (>16.7 ms: 3%, >33 ms: 0%)
+  sim avg 0.00 / max 0.00 ms   draw CPU avg 5.30 / max 6.29 ms   vsync wait 10.68 ms   GPU avg 3.30 ms
+  1 buildings, 1 units, 0 bullets, 0 fires   heap max 479 KiB
+[mem] end: heap in use 477 KiB, free app 0 KiB, linear 25721 KiB
+[total] 160.6 s

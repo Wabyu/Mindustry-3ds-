@@ -19,6 +19,7 @@
 #include "app.hpp"
 #include "gfx.hpp"
 #include "save.hpp"
+#include "sprites_gen.hpp"
 
 namespace backend {
 extern bool assetsOk;
@@ -28,6 +29,7 @@ platform::Input readInput();
 void frameBegin();
 void frameEnd();
 void overlay(int screen);
+const char* layerInfo();
 }
 int mdt_host_test_main(int argc, char** argv);
 
@@ -173,6 +175,8 @@ void measure(App& app, const char* name, int frames, bool simulate = true, int m
     int startTX = (int)(app.camX / tilesize), startTY = (int)(app.camY / tilesize);
     app.drawClock = nowUs;
     for (auto& d : app.drawUs) d = 0;
+    for (auto& d : app.drawCallsPart) d = 0;
+    uint32_t renders0 = app.chunkRenders;
     int drawFrames = 0;
     app.game.profileClock = nowUs;
     for (auto& p : app.game.profile) p = 0;
@@ -194,7 +198,7 @@ void measure(App& app, const char* name, int frames, bool simulate = true, int m
         gfx::text(4, 225, 0.38f, 0xffd37fff, b);
         backend::frameEnd();
         uint64_t t3 = nowUs();
-        if (i == 59) { for (auto& p : app.game.profile) p = 0; app.game.profileTicks = 0; for (auto& d : app.drawUs) d = 0; }
+        if (i == 59) { for (auto& p : app.game.profile) p = 0; app.game.profileTicks = 0; for (auto& d : app.drawUs) d = 0; for (auto& d : app.drawCallsPart) d = 0; renders0 = app.chunkRenders; }
         if (i >= 60) drawFrames++;
         if (i >= 60) {  // the first second warms caches and fills belts
             st.sim.push_back((t1 - t0) / 1000.f);
@@ -230,6 +234,9 @@ void measure(App& app, const char* name, int frames, bool simulate = true, int m
     if (app.drawUs[0] + app.drawUs[1] + app.drawUs[2] > 0 && drawFrames > 0) {
         float k = 1.f / (1000.f * drawFrames);
         line("  draw by part (ms/frame): world %.2f  HUD %.2f  bottom screen %.2f", app.drawUs[0] * k, app.drawUs[1] * k, app.drawUs[2] * k);
+        float n = 1.f / drawFrames;
+        line("  draw calls per frame: world %.0f  HUD %.0f  bottom screen %.0f   floor chunks rendered: %u", app.drawCallsPart[0] * n,
+             app.drawCallsPart[1] * n, app.drawCallsPart[2] * n, app.chunkRenders - renders0);
     }
     if (move != Still) line("  moving: %s, camera tile %d,%d -> %d,%d, player %s", move == Circle ? "loop" : "sweep", startTX, startTY,
                             (int)(app.camX / tilesize), (int)(app.camY / tilesize), app.game.player >= 0 ? "flying" : "none (camera pan)");
@@ -364,6 +371,42 @@ void sceneInterfaces(App& app) {
     measure(app, "Interface : menu des secteurs", 120, false);
 }
 
+// Cost of each kind of draw call on this console: one frame per kind, 600 calls each
+void drawCosts() {
+    struct Kind { const char* name; int n; };
+    const Kind kinds[] = {{"sprite, same texture", 600}, {"sprite, tinted", 600}, {"sprite, texture switch each call", 600},
+                          {"rect", 600}, {"text, 20 glyphs (per string)", 30}, {"layer 128x128", 60}};
+    int floor = kBlocks[B_stone].spr;
+    // a layer for the last kind
+    backend::frameBegin();
+    bool layerOk = gfx::layerBegin(gfx::kLayerSlots - 1, 128, 128, true, 0x000000ff);
+    if (layerOk) { for (int i = 0; i < 64; i++) gfx::sprite(floor, (i % 8) * 16 + 8, (i / 8) * 16 + 8); gfx::layerEnd(); }
+    gfx::begin(gfx::Top, 0x000000ff); gfx::begin(gfx::Bottom, 0x000000ff);
+    backend::frameEnd();
+    for (int k = 0; k < 6; k++) {
+        if (k == 5 && !layerOk) continue;
+        backend::frameBegin();
+        gfx::begin(gfx::Top, 0x000000ff);
+        uint64_t t0 = nowUs();
+        for (int i = 0; i < kinds[k].n; i++) {
+            float x = 8 + (i * 37) % 384, y = 8 + (i * 13) % 224;
+            switch (k) {
+                case 0: gfx::sprite(floor, x, y); break;
+                case 1: gfx::sprite(floor, x, y, 0, 1, 1, 0xff8080ff, 0.5f); break;
+                case 2: gfx::sprite(i % 2 ? SPR_world_solid : SPR_nine_solid, x, y, 0, 4, 4); break;
+                case 3: gfx::rect(x, y, 12, 12, 0x80ff80ff); break;
+                case 4: gfx::text(4, 8 + i * 7, 0.38f, 0xffffffff, "Copper 1234 / 5678 x"); break;
+                case 5: gfx::layerDraw(gfx::kLayerSlots - 1, x - 64, y - 64, 128, 128); break;
+            }
+        }
+        uint64_t t1 = nowUs();
+        gfx::begin(gfx::Bottom, 0x000000ff);
+        backend::frameEnd();
+        line("[draw] %-34s %6.2f us per call (%d calls, %.2f ms)", kinds[k].name, (t1 - t0) / (float)kinds[k].n, kinds[k].n, (t1 - t0) / 1000.f);
+    }
+    line("[gfx] layer orientation: %s", backend::layerInfo());
+}
+
 void systemInfo() {
     u8 model = 0;
     CFGU_GetSystemModel(&model);
@@ -448,6 +491,7 @@ int main() {
     line("[mem] after App init: heap in use %u KiB", (unsigned)(heapUsed() / 1024));
     if (!aborted) runTests();
     if (!aborted) runLoading();
+    if (!aborted) drawCosts();
     statusFrame("3/4  Scenes de performance", "rendu reel citro2d, 60 Hz, pas fixe d'un tick par image");
     if (!aborted) { app.screen = Screen::Menu; measure(app, "Menu principal", 240); }
     if (!aborted) sceneGroundZero(app);

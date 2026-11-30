@@ -54,6 +54,7 @@ void Game::generateMap(uint32_t sd, uint8_t md, uint8_t diff) {
 
     width = 96; height = 72;
     tiles.assign((size_t)width * height, Tile{});
+    mapSerial = newMapSerial(); envChanged.clear();
     builds.clear(); freeBuilds.clear(); units.clear(); bullets.clear(); effects.clear(); plans.clear();
     fires.clear(); bolts.clear(); broken.clear(); objectives.clear();
     const int cx = 10, cy = height / 2, sx = width - 7, sy = height / 2;

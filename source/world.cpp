@@ -64,6 +64,7 @@ bool Game::loadMap(const std::vector<uint8_t>& data, int sectorId) {
     wavesEnabled = in.get<uint8_t>() != 0;
     size_t n = (size_t)width * height;
     tiles.assign(n, Tile{});
+    mapSerial = newMapSerial(); envChanged.clear();
     for (size_t i = 0; i < n; i++) tiles[i].floor = in.get<uint16_t>();
     for (size_t i = 0; i < n; i++) tiles[i].ore = in.get<uint16_t>();
     for (size_t i = 0; i < n; i++) tiles[i].env = in.get<uint16_t>();
@@ -385,7 +386,10 @@ int32_t Game::addBuilding(int16_t block, int tx, int ty, uint8_t team, uint8_t r
                 }
                 removeBuilding(t->build, false);
             }
-            if (t && t->env && kBlocks[t->env].type == BType::Prop) t->env = 0;  // props are alwaysReplace
+            if (t && t->env && kBlocks[t->env].type == BType::Prop) {  // props are alwaysReplace
+                t->env = 0;
+                if (envChanged.size() < 4096) envChanged.push_back((int)(t - tiles.data()));
+            }
         }
     int32_t idx;
     if (!freeBuilds.empty()) { idx = freeBuilds.back(); freeBuilds.pop_back(); builds[idx] = Building{}; }

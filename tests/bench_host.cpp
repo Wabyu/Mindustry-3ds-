@@ -24,4 +24,5 @@ platform::Input readInput() {
 void frameBegin() { hostgfx::out.clear(); }
 void frameEnd() {}
 void overlay(int) {}
+const char* layerInfo() { return "host"; }
 }

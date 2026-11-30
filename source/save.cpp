@@ -13,7 +13,8 @@ constexpr uint32_t kMagic = 0x5333444d;  // "MD3S"
 // 4 = 0.4 lot 3: projector charge, shield buildup, unit status effects, fires
 // 5 = unit factories, finished payloads and rally orders
 // 6 = lot 4b: factory plan index, reconstructor payload, unit stacks, blocks to rebuild
-constexpr uint16_t kVersion = 6;
+// 7 = lot 6: map objectives (definitions and progress)
+constexpr uint16_t kVersion = 7;
 
 struct Out {
     std::vector<uint8_t>& d;
@@ -103,6 +104,17 @@ std::vector<uint8_t> saveGame(const Game& g) {
     for (auto& f : g.fires) { o.put(f.tile); o.put(f.time); o.put(f.lifetime); }
     o.put((uint16_t)g.broken.size());
     for (auto& r : g.broken) { o.put((int16_t)r.tx); o.put((int16_t)r.ty); o.put(r.block); o.put(r.rotation); }
+    o.put((uint16_t)g.objectives.size());
+    for (auto& ob : g.objectives) {
+        o.put(ob.kind); o.put(ob.target); o.put(ob.count); o.put(ob.duration); o.put(ob.flags); o.put(ob.flag);
+        o.put((uint8_t)ob.parents.size());
+        for (uint8_t p : ob.parents) o.put(p);
+        for (const std::string* s : {&ob.marker, &ob.text}) {
+            o.put((uint16_t)s->size());
+            data.insert(data.end(), s->begin(), s->end());
+        }
+        o.put((uint8_t)ob.done); o.put(ob.countup);
+    }
     return data;
 }
 
@@ -288,6 +300,24 @@ bool loadGame(Game& g, const std::vector<uint8_t>& data) {
         for (int i = 0; i < nb && in.ok; i++) {
             int16_t tx = in.get<int16_t>(), ty = in.get<int16_t>(); int16_t blk = (int16_t)mapId(in.get<int16_t>()); uint8_t rot = in.get<uint8_t>();
             if (blk > 0 && tx >= 0 && ty >= 0 && tx < ng.width && ty < ng.height && ng.broken.size() < 64) ng.broken.push_back({tx, ty, blk, (uint8_t)(rot & 3)});
+        }
+    }
+    if (version >= 7) {
+        uint16_t no = in.get<uint16_t>();
+        for (int i = 0; i < no && in.ok; i++) {
+            Objective ob;
+            ob.kind = in.get<uint8_t>(); ob.target = in.get<int16_t>(); ob.count = in.get<int32_t>(); ob.duration = in.get<float>();
+            ob.flags = in.get<uint8_t>(); ob.flag = in.get<uint8_t>();
+            uint8_t np = in.get<uint8_t>();
+            for (int k = 0; k < np; k++) ob.parents.push_back(in.get<uint8_t>());
+            for (std::string* s : {&ob.marker, &ob.text}) {
+                uint16_t len = in.get<uint16_t>();
+                if (len > 256) return false;
+                for (int k = 0; k < len && in.ok; k++) s->push_back((char)in.get<uint8_t>());
+            }
+            ob.done = in.get<uint8_t>() != 0; ob.countup = in.get<float>();
+            if (ob.kind == Objective::BuildCount && ob.target >= 0) ob.target = (int16_t)mapId(ob.target);
+            ng.objectives.push_back(ob);
         }
     }
     if (!in.ok) return false;

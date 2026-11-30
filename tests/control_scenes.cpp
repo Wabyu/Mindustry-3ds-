@@ -172,7 +172,7 @@ int main(int argc, char** argv) {
     if (argc > 3 && !std::strcmp(argv[3], "nosnap")) gfx::snapEnabled = false;
     hostgfx::data = outDir;
     App app;
-    app.init();
+    app.init(); app.unlockAll();
     app.screen = Screen::Game;
     app.hideHud = true;
     boardScene(app, 0, "board_rot0");
@@ -333,7 +333,7 @@ int main(int argc, char** argv) {
     // Exercise the touch palette through the same controls used on the console.
     {
         App factoryApp;
-        factoryApp.init();
+        factoryApp.init(); factoryApp.unlockAll();
         factoryApp.screen = Screen::Game;
         Game& g = factoryApp.game;
         emptyMap(g, 32, 32, B_stone);
@@ -363,7 +363,7 @@ int main(int argc, char** argv) {
     }
     {
         App ui;
-        ui.init();
+        ui.init(); ui.unlockAll();
         ui.screen = Screen::Game;
         Game& g = ui.game;
         emptyMap(g, 32, 32, B_stone);
@@ -385,7 +385,7 @@ int main(int argc, char** argv) {
     }
     {
         App ui;
-        ui.init();
+        ui.init(); ui.unlockAll();
         ui.screen = Screen::Game;
         Game& g = ui.game;
         emptyMap(g, 32, 32, B_snow);
@@ -407,6 +407,31 @@ int main(int argc, char** argv) {
         ui.frame(place, 1);
         if (g.plans.size() != 2) return 1;
         record(ui, "vaults_edge_to_edge");
+    }
+    {   // research: a new campaign only has the root; researching the conveyor pays 80 copper and unlocks it
+        App ui;
+        ui.init();
+        for (auto& r : ui.researched) r = false;
+        ui.researched[kTech[0].block] = true;
+        ui.screen = Screen::Game;
+        Game& g = ui.game;
+        emptyMap(g, 32, 32, B_stone);
+        int core = g.addBuilding(B_core_shard, 12, 12, TeamSharded, 0);
+        g.builds[core].items.add(I_copper, 100);
+        auto dist = ui.blocksIn(kBlocks[B_conveyor].category);
+        if (std::find(dist.begin(), dist.end(), (int)B_conveyor) != dist.end()) return 1;
+        int node = -1;
+        for (int k = 0; k < TECH_COUNT; k++) if (kTech[k].block == B_conveyor) node = k;
+        if (node < 0 || !ui.canResearch(node) || kTech[node].cost[0].amount != 80) return 1;
+        if (!ui.researchNode(node) || g.builds[core].items.amount[I_copper] != 20) return 1;
+        dist = ui.blocksIn(kBlocks[B_conveyor].category);
+        if (std::find(dist.begin(), dist.end(), (int)B_conveyor) == dist.end()) return 1;
+        int junction = -1;
+        for (int k = 0; k < TECH_COUNT; k++) if (kTech[k].block == B_junction) junction = k;
+        if (junction < 0 || !ui.techNodeVisible(junction) || ui.canResearch(junction)) return 1;  // 100 copper > 20
+        ui.screen = Screen::Research; ui.techIndex = junction;
+        record(ui, "research_tree");
+        std::printf("research: conveyor researched for 80 copper, junction visible\n");
     }
     std::printf("scenes written to %s\n", outDir.c_str());
     return 0;

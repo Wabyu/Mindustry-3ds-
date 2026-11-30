@@ -1260,6 +1260,7 @@ void Game::update(float delta) {
     tick += delta;
     if (messageTime > 0) messageTime -= delta;
 
+    updateObjectives(delta);
     if (wavesEnabled && waveTimer && !waves.empty()) {
         wavetime -= delta;
         if (wavetime <= 0) {

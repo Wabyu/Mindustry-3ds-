@@ -96,6 +96,23 @@ bool Game::loadMap(const std::vector<uint8_t>& data, int sectorId) {
         if (g.type >= 0 && g.type < UNIT_COUNT) waves.push_back(g);
     }
     if (!in.ok) return false;
+    objectives.clear();
+    if (in.p + 2 <= in.d.size()) {  // MapObjectives section (optional)
+        uint16_t no = in.get<uint16_t>();
+        for (int i = 0; i < no && in.ok; i++) {
+            Objective o;
+            o.kind = in.get<uint8_t>(); o.target = in.get<int16_t>(); o.count = in.get<int32_t>(); o.duration = in.get<float>();
+            o.flags = in.get<uint8_t>(); o.flag = in.get<uint8_t>();
+            uint8_t np = in.get<uint8_t>();
+            for (int k = 0; k < np; k++) o.parents.push_back(in.get<uint8_t>());
+            for (std::string* s : {&o.marker, &o.text}) {
+                uint16_t len = in.get<uint16_t>();
+                for (int k = 0; k < len && in.ok; k++) s->push_back((char)in.get<uint8_t>());
+            }
+            objectives.push_back(o);
+        }
+        if (!in.ok) return false;
+    }
 
     sector = sectorId;
     const SectorDef& sd = kSectors[sectorId];
@@ -103,9 +120,9 @@ bool Game::loadMap(const std::vector<uint8_t>& data, int sectorId) {
     wave = 1;
     // Sector start: the wave countdown is longer for the first wave
     wavetime = waveSpacing * sd.startWaveTimeMultiplier;
-    // In the campaign, waves run on a timer; world processors are not ported, so
-    // sectors whose objectives would enable the timer (Ground Zero) start it directly.
-    waveTimer = true;
+    // In the campaign, waves run on a timer. A map with objectives keeps its own rule
+    // (Ground Zero: waveTimer false until the "allowWaves" objective completes).
+    if (objectives.empty()) waveTimer = true;
     state = GameState::Playing;
     tick = 0;
     Building* c = core(TeamSharded);
@@ -120,6 +137,55 @@ bool Game::loadMap(const std::vector<uint8_t>& data, int sectorId) {
     respawnTimer = 0;
     std::memset(itemsDelivered, 0, sizeof(itemsDelivered));
     return true;
+}
+
+// ---------------------------------------------------------------- objectives
+bool Game::objectiveActive(size_t i) const {
+    const Objective& o = objectives[i];
+    if (o.done) return false;
+    for (uint8_t p : o.parents) if (p < objectives.size() && !objectives[p].done) return false;
+    return true;
+}
+
+// MapObjectives.update: every active objective checks its condition; completion applies flagsAdded
+void Game::updateObjectives(float delta) {
+    if (objectives.empty()) return;
+    bool check = (objectiveTimer -= delta) <= 0;
+    if (check) objectiveTimer = 20;  // counting buildings is cheap but not needed every tick
+    Building* c = core(TeamSharded);
+    for (size_t i = 0; i < objectives.size(); i++) {
+        if (!objectiveActive(i)) continue;
+        Objective& o = objectives[i];
+        bool ok = false;
+        switch (o.kind) {
+            case Objective::Item: ok = c && o.target >= 0 && c->items.amount[o.target] >= o.count; break;
+            case Objective::CoreItem: ok = o.target >= 0 && itemsDelivered[o.target] >= o.count; break;
+            case Objective::Timer: o.countup += delta; ok = o.countup >= o.duration; break;
+            case Objective::DestroyUnits: ok = unitsKilled >= o.count; break;
+            case Objective::BuildCount: {
+                if (!check) break;
+                if (o.target < 0) { ok = true; break; }
+                int n = 0;
+                for (auto& b : builds) if (b.alive && !b.constructing && b.team == TeamSharded && b.block == o.target) n++;
+                ok = n >= o.count;
+                break;
+            }
+            case Objective::Flag: {
+                // the flags are raised by the map's world processors (not ported): duoAmmo / scatterAmmo
+                // are read directly from the turrets they watch
+                if (!check) break;
+                int16_t blk = o.flag == 1 ? (int16_t)B_duo : o.flag == 2 ? (int16_t)B_scatter : (int16_t)-1;
+                if (blk < 0) { ok = true; break; }
+                for (auto& b : builds) if (b.alive && b.team == TeamSharded && b.block == blk && b.totalAmmo > 0) { ok = true; break; }
+                break;
+            }
+            default: ok = true; break;
+        }
+        if (!ok) continue;
+        o.done = true;
+        if (o.flags & 1) runWave();
+        if (o.flags & 2) { waveTimer = true; wavesEnabled = true; }
+    }
 }
 
 // ---------------------------------------------------------------- tiles

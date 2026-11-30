@@ -20,7 +20,7 @@ private:
 };
 
 enum class Mode : uint8_t { Build, Break, Mine, Schematic };
-enum class Screen : uint8_t { Menu, Game, Pause, End, Database };
+enum class Screen : uint8_t { Menu, Game, Pause, End, Database, Research };
 
 class App {
 public:
@@ -36,6 +36,17 @@ public:
     Screen screen = Screen::Menu;
     // DatabaseDialog / ContentInfoDialog: blocks, items, units of this build
     int dbTab = 0, dbIndex = 0, dbScroll = 0;
+    // research (TechTree / ResearchDialog): unlocked blocks of the campaign
+    bool researched[BLOCK_COUNT] = {};
+    int techIndex = 0, techScroll = 0;
+    bool techNodeVisible(int node) const;          // parent researched (or root)
+    bool techAvailable(int node) const;            // visible and its SectorComplete objective done
+    bool canResearch(int node) const;              // available, not done, the core can pay
+    bool researchNode(int node);                   // pays from the sector core and unlocks
+    void unlockAll() { for (auto& r : researched) r = true; }  // sandbox, custom games, capture tools
+    void updateResearch(const platform::Input& in);
+    void drawResearchTop();
+    void drawResearchBottom();
     std::vector<int> dbEntries(int tab) const;
     void updateDatabase(const platform::Input& in);
     void drawDatabaseTop();

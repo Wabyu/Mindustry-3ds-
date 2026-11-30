@@ -146,7 +146,8 @@ static void testMaps() {
         bool reach = false;
         for (auto& sp : g.spawns) if (g.flowCost[sp.second * g.width + sp.first] >= 0) reach = true;
         CHECK(reach, "%s: ground path from spawn to core exists", kSectors[s].name);
-        // simulate a couple of waves with the timer accelerated
+        // simulate a couple of waves with the timer accelerated (tutorial maps: as if their objectives were done)
+        g.waveTimer = true;
         int maxEnemies = 0, w = 0;
         for (; w < 6 && maxEnemies == 0; w++) {
             g.wavetime = 1;
@@ -1399,6 +1400,38 @@ static void testSchematics() {
     CHECK(n == 5 && inside && !overlap && rotated, "rotated paste: %d plans inside the 3 x 4 area, no overlap, belts turned up", n);
 }
 
+
+static void testGroundZeroObjectives() {
+    std::string path = romfs + "/maps/groundZero.m3d";
+    std::ifstream f(path, std::ios::binary);
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    Game g; g.spawnPlayer = false;
+    CHECK(g.loadMap(data, S_groundZero) && g.objectives.size() == 17 && !g.waveTimer,
+          "Ground Zero: %d MapObjectives, wave timer off until allowWaves", (int)g.objectives.size());
+    CHECK(g.objectiveActive(0) && !g.objectiveActive(1) && g.objectives[0].marker == "gz.mine", "first objective: mine copper (gz.mine)");
+    Building* c = g.core(TeamSharded);
+    int have = c->items.amount[I_copper];
+    if (have < 15) c->items.add(I_copper, 15 - have);
+    for (int i = 0; i < 30; i++) g.update(1.f);
+    CHECK(g.objectives[0].done && g.objectiveActive(1) && g.objectives[1].kind == Objective::BuildCount && g.objectives[1].target == B_mechanical_drill,
+          "15 copper in the core -> next: build a mechanical drill");
+    // complete every objective in order, as a player would, and check the flags
+    int spawned = 0;
+    for (int step = 0; step < 40; step++) {
+        bool any = false;
+        for (size_t i = 0; i < g.objectives.size(); i++) if (g.objectiveActive(i)) { g.objectives[i].done = true; any = true;
+            if (g.objectives[i].flags & 1) { g.runWave(); spawned++; }
+            if (g.objectives[i].flags & 2) g.waveTimer = true; }
+        if (!any) break;
+    }
+    bool all = true; for (auto& o : g.objectives) all = all && o.done;
+    CHECK(all && g.waveTimer && spawned == 2, "all 17 objectives reachable in order; 2 scripted waves, then the wave timer starts");
+    // save format 7 keeps the objectives
+    Game h; g.objectives[3].done = false; g.objectives[4].countup = 42;
+    CHECK(loadGame(h, saveGame(g)) && h.objectives.size() == 17 && !h.objectives[3].done && std::fabs(h.objectives[4].countup - 42) < 1e-3,
+          "format 7: objectives and their progress restored");
+}
+
 int main(int argc, char** argv) {
     testGroundRallyPath();
     testUnitFactories();
@@ -1433,6 +1466,7 @@ int main(int argc, char** argv) {
     testLot4b();
     testLot5();
     testSchematics();
+    testGroundZeroObjectives();
     testPlanFootprints();
     std::printf("%s (%d failures)\n", failures ? "FAILED" : "OK", failures);
     return failures ? 1 : 0;

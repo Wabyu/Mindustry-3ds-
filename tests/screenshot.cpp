@@ -73,7 +73,7 @@ int main(int argc, char** argv) {
     if (argc > 2) outDir = argv[2];
     hostgfx::data = outDir;
     App app;
-    app.init();
+    app.init(); app.unlockAll();
     app.frame(platform::Input{}, 1.f);
     shot(app, "menu");
 

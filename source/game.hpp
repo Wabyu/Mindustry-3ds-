@@ -167,6 +167,17 @@ struct Schematic {
 };
 Schematic rotateSchematic(const Schematic& s);  // Schematic.rotate: 90 degrees counter-clockwise
 
+// mindustry.game.MapObjectives (classes used by the Serpulo sector maps)
+struct Objective {
+    enum Kind : uint8_t { Item, BuildCount, CoreItem, Timer, DestroyUnits, Flag };
+    uint8_t kind = 0; int16_t target = -1; int32_t count = 1; float duration = 0;
+    uint8_t flags = 0;    // 1 spawnWave, 2 allowWaves (flagsAdded)
+    uint8_t flag = 0;     // Flag objective: 1 duoAmmo, 2 scatterAmmo (set by world processors upstream)
+    std::vector<uint8_t> parents;
+    std::string marker, text;  // bundle keys of the first marker and of the objective text
+    bool done = false; float countup = 0;
+};
+
 struct SpawnGroupDef {
     int16_t type; int begin, end, spacing, amount, max;
     float scaling, shields, shieldScaling;
@@ -333,7 +344,11 @@ public:
     bool canMine(const Unit& u, int tileIdx);
 
     float buildRange = 220.f;      // Vars.buildingRange
-    float autoX = -1, autoY = -1;  // minimap order: the player's unit flies there (cleared by the stick)
+    float autoX = -1, autoY = -1;
+    std::vector<Objective> objectives;
+    float objectiveTimer = 0;
+    bool objectiveActive(size_t i) const;
+    void updateObjectives(float delta);  // minimap order: the player's unit flies there (cleared by the stick)
     float mineRange = 70.f;        // UnitType.mineRange
     float mineTransferRange = 220.f;
     int lastBridge = -1;

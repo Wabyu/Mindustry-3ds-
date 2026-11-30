@@ -12,7 +12,7 @@ int main(int argc, char** argv) {
     hostgfx::romfs = argc > 1 ? argv[1] : "romfs";
     std::string outDir = argc > 2 ? argv[2] : "build/units";
     hostgfx::data = outDir;
-    App app; app.init();
+    App app; app.init(); app.unlockAll();
     app.frame(platform::Input{}, 1.f);
     Game& g = app.game;
     g.width = 50; g.height = 34;

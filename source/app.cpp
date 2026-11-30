@@ -182,6 +182,27 @@ void App::loadCampaign() {
         for (int i = 0; i < SECTOR_COUNT; i++)
             if (s.find(std::string(kSectors[i].name) + "=captured") != std::string::npos) captured[i] = true;
     }
+    // research: "research=name,name,..."; a campaign file from before the tech tree keeps everything unlocked
+    std::string s(d.begin(), d.end());
+    size_t r = s.find("research=");
+    bool legacy = !d.empty() && r == std::string::npos;
+    for (int b = 0; b < BLOCK_COUNT; b++) researched[b] = legacy;
+    std::vector<bool> inTree(BLOCK_COUNT, false);
+    for (int k = 0; k < TECH_COUNT; k++) inTree[kTech[k].block] = true;
+    for (int b = 0; b < BLOCK_COUNT; b++) if (!inTree[b]) researched[b] = true;  // blocks outside SerpuloTechTree
+    if (TECH_COUNT > 0) researched[kTech[0].block] = true;                       // the root (core shard)
+    if (r != std::string::npos) {
+        size_t e = s.find('\n', r);
+        std::string list = s.substr(r + 9, e == std::string::npos ? std::string::npos : e - r - 9);
+        size_t p = 0;
+        while (p < list.size()) {
+            size_t q = list.find(',', p);
+            std::string n = list.substr(p, q == std::string::npos ? std::string::npos : q - p);
+            for (int b = 0; b < BLOCK_COUNT; b++) if (n == kBlocks[b].name) researched[b] = true;
+            if (q == std::string::npos) break;
+            p = q + 1;
+        }
+    }
     for (int i = 0; i < SECTOR_COUNT; i++) {
         std::vector<uint8_t> tmp;
         hasSave[i] = readFile(dataPath(std::string("sector-") + kSectors[i].name + ".sav"), tmp);
@@ -191,6 +212,11 @@ void App::loadCampaign() {
 void App::saveCampaign() {
     std::string s;
     for (int i = 0; i < SECTOR_COUNT; i++) s += std::string(kSectors[i].name) + "=" + (captured[i] ? "captured" : "open") + "\n";
+    s += "research=";
+    bool first = true;
+    for (int k = 0; k < TECH_COUNT; k++)
+        if (researched[kTech[k].block]) { s += (first ? "" : ",") + std::string(kBlocks[kTech[k].block].name); first = false; }
+    s += "\n";
     writeFileAtomic(dataPath("campaign.txt"), std::vector<uint8_t>(s.begin(), s.end()));
 }
 
@@ -259,7 +285,7 @@ void App::startSector(int s, bool resume) {
 std::vector<int> App::blocksIn(int cat) const {
     std::vector<int> out;
     for (int b = 0; b < BLOCK_COUNT; b++)
-        if (kBlocks[b].buildable && kBlocks[b].category == cat) out.push_back(b);
+        if (kBlocks[b].buildable && kBlocks[b].category == cat && researched[b]) out.push_back(b);
     return out;
 }
 
@@ -300,6 +326,7 @@ void App::frameInner(const Input& in, float delta) {
         case Screen::Game: updateGame(in, delta); break;
         case Screen::Pause: updatePause(in); break;
         case Screen::Database: updateDatabase(in); break;
+        case Screen::Research: updateResearch(in); break;
         case Screen::End:
             if (in.down & (KA | KB | KStart) || in.touchStart) { screen = Screen::Menu; loadCampaign(); }
             break;
@@ -343,17 +370,18 @@ void App::updatePause(const Input& in) {
         writeFileAtomic(dataPath("autosave.bin"), {autosaveMinutes});
         return;
     }
-    if (in.down & KDown) pauseIndex = (pauseIndex + 1) % 4;
-    if (in.down & KUp) pauseIndex = (pauseIndex + 3) % 4;
+    if (in.down & KDown) pauseIndex = (pauseIndex + 1) % 5;
+    if (in.down & KUp) pauseIndex = (pauseIndex + 4) % 5;
     int choice = -1;
     if (in.down & KA) choice = pauseIndex;
     if (in.down & (KB | KStart)) choice = 0;
     if (in.touchStart && in.touchX >= 30 && in.touchX < 290)
-        for (int i = 0; i < 4; i++) if (in.touchY >= 74 + i * 34 && in.touchY < 104 + i * 34) choice = i;
+        for (int i = 0; i < 5; i++) if (in.touchY >= 72 + i * 27 && in.touchY < 96 + i * 27) choice = i;
     if (choice == 0) screen = Screen::Game;
-    if (choice == 1) { screen = Screen::Database; dbIndex = 0; dbScroll = 0; }
-    if (choice == 2) { saveCurrent(); screen = Screen::Menu; loadCampaign(); }
-    if (choice == 3) { screen = Screen::Menu; loadCampaign(); }
+    if (choice == 1) { screen = Screen::Research; techIndex = 0; techScroll = 0; }
+    if (choice == 2) { screen = Screen::Database; dbIndex = 0; dbScroll = 0; }
+    if (choice == 3) { saveCurrent(); screen = Screen::Menu; loadCampaign(); }
+    if (choice == 4) { screen = Screen::Menu; loadCampaign(); }
 }
 
 // ---------------------------------------------------------------- minimap
@@ -407,6 +435,120 @@ void App::drawMinimap() {
         float ax = miniX0 + g.autoX / tilesize * miniScale, ay = miniY0 - g.autoY / tilesize * miniScale;
         gfx::rectLine(ax - 3, ay - 3, 6, 6, 1.5f, kAccent);
     }
+}
+
+// ---------------------------------------------------------------- research
+static std::vector<std::string> wrapText(const std::string& s, float scale, float width);
+bool App::techNodeVisible(int k) const { return kTech[k].parent < 0 || researched[kTech[kTech[k].parent].block]; }
+bool App::techAvailable(int k) const {
+    if (!techNodeVisible(k)) return false;
+    int s = kTech[k].sector;  // Objectives.SectorComplete
+    return s < 0 || captured[s];
+}
+bool App::canResearch(int k) const {
+    if (!techAvailable(k) || researched[kTech[k].block]) return false;
+    const Building* c = const_cast<Game&>(game).core(TeamSharded);
+    if (!c) return false;
+    for (int i = 0; i < kTech[k].ncost; i++) if (!c->items.has(kTech[k].cost[i].item, kTech[k].cost[i].amount)) return false;
+    return true;
+}
+bool App::researchNode(int k) {
+    if (!canResearch(k)) return false;
+    Building* c = game.core(TeamSharded);
+    for (int i = 0; i < kTech[k].ncost; i++) c->items.remove(kTech[k].cost[i].item, kTech[k].cost[i].amount);
+    researched[kTech[k].block] = true;
+    saveCampaign();
+    return true;
+}
+
+static const int kTechCols = 8, kTechRows = 4, kTechGridY = 34, kTechCell = 40;
+
+void App::updateResearch(const Input& in) {
+    if (in.down & (KB | KStart)) { screen = Screen::Pause; return; }
+    int n = TECH_COUNT;
+    if (in.down & KRight) techIndex = std::min(n - 1, techIndex + 1);
+    if (in.down & KLeft) techIndex = std::max(0, techIndex - 1);
+    if (in.down & KDown) techIndex = std::min(n - 1, techIndex + kTechCols);
+    if (in.down & KUp) techIndex = std::max(0, techIndex - kTechCols);
+    bool act = (in.down & KA) != 0;
+    if (in.touchStart) {
+        int x = in.touchX, y = in.touchY;
+        if (y >= 212) { if (x < 107) techScroll = std::max(0, techScroll - 1); else if (x >= 213) techScroll++; else act = true; }
+        else if (y >= kTechGridY && y < kTechGridY + kTechRows * kTechCell) {
+            int i = (techScroll + (y - kTechGridY) / kTechCell) * kTechCols + x / 40;
+            if (i < n) { if (i == techIndex) act = true; techIndex = i; }
+        }
+    }
+    if (act && techIndex >= 0 && techIndex < n) {
+        if (researchNode(techIndex)) { toast = lang.blockName(kTech[techIndex].block); toastTime = 90; }
+    }
+    int rows = (n + kTechCols - 1) / kTechCols, row = techIndex / kTechCols;
+    if (row < techScroll) techScroll = row;
+    if (row >= techScroll + kTechRows) techScroll = row - kTechRows + 1;
+    techScroll = std::clamp(techScroll, 0, std::max(0, rows - kTechRows));
+}
+
+// ResearchDialog adapted to the bottom screen: the tree in preorder (each node follows its parent),
+// researched nodes in colour, researchable ones dimmed with their rim, locked ones as "?"
+void App::drawResearchBottom() {
+    gfx::begin(gfx::Bottom, 0x000000ff);
+    panelHeader(lang.get("techtree", "Tech tree"), 0);
+    gfx::text(316, 4, 0.38f, kGray, ("B : " + lang.get("back", "Back")).c_str(), 2);
+    for (int r = 0; r < kTechRows; r++)
+        for (int c = 0; c < kTechCols; c++) {
+            int k = (techScroll + r) * kTechCols + c;
+            if (k >= TECH_COUNT) break;
+            float x = c * 40 + 1, y = kTechGridY + r * kTechCell;
+            int b = kTech[k].block;
+            bool done = researched[b], vis = techNodeVisible(k);
+            if (k == techIndex) gfx::nine(NINE_BUTTON_SELECT, x, y, 38, kTechCell - 2);
+            else if (!done && canResearch(k)) gfx::nine(NINE_BUTTON_OVER, x + 2, y + 2, 34, kTechCell - 6, 0xffffff80);
+            if (!vis) { gfx::text(x + 19, y + 10, 0.6f, 0x505050ff, "?", 1); continue; }
+            if (kBlocks[b].sprIcon >= 0)
+                gfx::sprite(kBlocks[b].sprIcon, x + 19, y + 19, 0, 1, 1, done ? 0xffffffff : 0x606060ff, done ? 0.f : 0.6f);
+        }
+    gfx::rect(0, 211, 320, 2, 0x454545ff);
+    gfx::text(53, 217, 0.45f, 0xffffffff, "<", 1);
+    bool can = canResearch(techIndex);
+    gfx::nine(can ? NINE_BUTTON_OVER : NINE_BUTTON, 110, 214, 100, 24, can ? 0xffffffff : 0xffffff80);
+    gfx::text(160, 217, 0.42f, can ? kAccent : 0x808080ff, lang.get("research", "Research").c_str(), 1);
+    gfx::text(266, 217, 0.45f, 0xffffffff, ">", 1);
+}
+
+void App::drawResearchTop() {
+    gfx::begin(gfx::Top, 0x000000ff);
+    if (techIndex < 0 || techIndex >= TECH_COUNT) return;
+    const TechDef& t = kTech[techIndex];
+    int b = t.block;
+    bool vis = techNodeVisible(techIndex), done = researched[b];
+    if (!vis) {
+        gfx::text(200, 100, 0.7f, 0x707070ff, "?", 1);
+        if (t.parent >= 0) gfx::text(200, 140, 0.4f, kGray, lang.blockName(kTech[t.parent].block).c_str(), 1);
+        return;
+    }
+    if (kBlocks[b].sprIcon >= 0) gfx::sprite(kBlocks[b].sprIcon, 26, 26);
+    gfx::text(54, 10, 0.62f, kAccent, lang.blockName(b).c_str());
+    gfx::rect(6, 48, 388, 2, kAccent);
+    float y = 56;
+    char buf[96];
+    if (done) { gfx::text(8, y, 0.45f, 0x5ce677ff, lang.get("complete", "Done").c_str()); y += 18; }
+    else {
+        if (t.sector >= 0 && !captured[t.sector]) {
+            gfx::text(8, y, 0.42f, kRed, (lang.get("locked", "Locked") + " : " + lang.sectorName(t.sector)).c_str()); y += 16;
+        }
+        gfx::text(8, y, 0.42f, kAccent, lang.get("research", "Research").c_str()); y += 16;
+        const Building* c = game.core(TeamSharded);
+        for (int i = 0; i < t.ncost; i++) {
+            int it = t.cost[i].item, need = t.cost[i].amount, have = c ? c->items.amount[it] : 0;
+            gfx::sprite(kItems[it].spr, 18, y + 6);
+            std::snprintf(buf, sizeof buf, "%d / %d  %s", std::min(have, need), need, lang.itemName(it).c_str());
+            gfx::text(30, y, 0.42f, have >= need ? 0xffffffff : kRed, buf);
+            y += 16;
+        }
+    }
+    std::string desc = lang.get(std::string("block.") + kBlocks[b].name + ".description", "");
+    y += 6;
+    for (auto& l : wrapText(desc, 0.38f, 384)) { if (y > 228) break; gfx::text(8, y, 0.38f, kGray, l.c_str()); y += 11; }
 }
 
 // ---------------------------------------------------------------- database
@@ -1372,6 +1514,7 @@ void App::draw() {
 void App::drawInner() {
     if (screen == Screen::Menu) { drawMenu(); return; }
     if (screen == Screen::Database) { drawDatabaseTop(); drawDatabaseBottom(); return; }
+    if (screen == Screen::Research) { drawResearchTop(); drawResearchBottom(); return; }
     drawWorld();
     if (!hideHud) drawHud();
     drawBottom();
@@ -1818,6 +1961,27 @@ void App::drawHud() {
     if (en > 0) std::snprintf(buf, sizeof buf, "%d %s", en, lang.ui("enemies").c_str());
     else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("in").c_str(), fmtTime(g.wavetime).c_str());
     gfx::text(4, 16, 0.4f, 0xffffffff, buf);
+    // HudFragment objectives (MapObjectives): text of every active objective, top right, Styles.black6
+    {
+        std::vector<std::string> lines;
+        for (size_t i = 0; i < g.objectives.size() && lines.size() < 8; i++) {
+            if (!g.objectiveActive(i)) continue;
+            const Objective& o = g.objectives[i];
+            std::string t = !o.marker.empty() ? lang.get(o.marker, "") : "";
+            if (!o.text.empty()) {
+                std::string extra = lang.get(o.text, "");
+                size_t p = extra.find("{0}");
+                if (p != std::string::npos) extra.replace(p, 3, fmtTime(std::fmax(0.f, o.duration - o.countup)));
+                t = t.empty() ? extra : t + "\n" + extra;
+            }
+            for (auto& l : wrapText(t, 0.36f, 236)) if (lines.size() < 9) lines.push_back(l);
+        }
+        if (!lines.empty()) {
+            float h = lines.size() * 11 + 6;
+            gfx::rect(156, 0, 244, h, 0x00000099);
+            for (size_t k = 0; k < lines.size(); k++) gfx::text(160, 3 + k * 11, 0.36f, 0xffffffff, lines[k].c_str());
+        }
+    }
     // CoreItemsDisplay: under the wave table, Styles.black6, icon + amount, 3 per row
     if (Building* core = g.core(TeamSharded)) {
         int n = 0;
@@ -1874,16 +2038,16 @@ void App::drawBottom() {
     Game& g = game;
     gfx::begin(gfx::Bottom, 0x000000ff);  // dialogs on Styles.black
     if (screen == Screen::Pause) {
-        const char* items[4] = {"resume", "database", "savequit", "quit"};
+        const char* items[5] = {"resume", "techtree", "database", "savequit", "quit"};
         panelHeader(lang.ui("paused"), 3);
         // measured on this console: frames per second, CPU time of the simulation and of the draw calls
         std::snprintf(buf, sizeof buf, "%.1f FPS   sim %.1f ms   %s %.1f ms", perf.fps, perf.simMs, lang.ui("drawcpu").c_str(), perf.drawMs);
         gfx::text(160, 33, 0.38f, kGray, buf, 1);
-        for (int i = 0; i < 4; i++) {
-            float y = 74 + i * 34;
-            choiceFace(30, y, 260, 30, i == pauseIndex);
-            std::string label = i == 1 ? lang.get("database", "Database") : lang.ui(items[i]);
-            gfx::text(160, y + 6, 0.5f, 0xffffffff, label.c_str(), 1);
+        for (int i = 0; i < 5; i++) {
+            float y = 72 + i * 27;
+            choiceFace(30, y, 260, 24, i == pauseIndex);
+            std::string label = i == 1 ? lang.get("techtree", "Tech tree") : i == 2 ? lang.get("database", "Database") : lang.ui(items[i]);
+            gfx::text(160, y + 3, 0.46f, 0xffffffff, label.c_str(), 1);
         }
         if (autosaveMinutes) std::snprintf(buf, sizeof buf, "%s %u min", lang.ui("autosave").c_str(), autosaveMinutes);
         else std::snprintf(buf, sizeof buf, "%s %s", lang.ui("autosave").c_str(), lang.ui("off").c_str());

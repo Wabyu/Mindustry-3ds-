@@ -168,5 +168,9 @@ extern const UnitDef kUnits[];
 extern const SectorDef kSectors[];
 extern const LiquidDef kLiquids[];
 extern const StatusDef kStatuses[];
+// SerpuloTechTree node: block, parent node (-1 root), SectorComplete requirement, researchRequirements()
+struct TechCost { int16_t item; int32_t amount; };
+struct TechDef { int16_t block; int16_t parent; int8_t sector; TechCost cost[4]; int ncost; };
+extern const TechDef kTech[];
 
 }  // namespace mdt

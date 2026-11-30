@@ -9,7 +9,7 @@ Point de départ : `3a7cf8a` (0.3.2 avec musique). Lots demandés, dans l'ordre 
 | 3. Défense | **fait** ([LOT3_0.4.md](LOT3_0.4.md)) | boules de feu, flaques, armure des unités, clignotement des murs ; tourelles Wave/Ripple et suivantes hors périmètre |
 | 4. Unités | **4a + 4b** ([LOT4_0.4.md](LOT4_0.4.md)) : usines (plans multiples), reconstructeur additif, Mono, Poly, Mace, Horizon, ralliement | Crawler, Nova, Atrax, Pulsar ; convoyeurs de charges ; soins des missiles du Poly |
 | 5. Construction | **fait** ([LOT5_0.4.md](LOT5_0.4.md), [INTERFACE_DA.md](INTERFACE_DA.md)) : tracé en L, remplacement en ligne, démolition de zone, schémas (copier, tourner, poser), minimap tactile, base de données (catalogue) | liens électriques et réglages dans les schémas ; page de diagnostic dédiée (la fiche du bloc donne déjà la raison) |
-| 6. Progression | à faire | tutoriel Ground Zero à objectifs, recherche, noyaux, cargaisons, aperçu des vagues, modes survie et bac à sable, seeds |
+| 6. Progression | **en cours** ([LOT6_0.4.md](LOT6_0.4.md)) : tutoriel Ground Zero (17 objectifs officiels), arbre technologique payant | aperçu des vagues, survie à difficulté et graine, bac à sable, amélioration du noyau, cargaisons |
 
 Contraintes à garder :
 - Title ID `000400000F4D5300`, dossier `SD:/3ds/mindustry-3ds/`, musique et DSP (droits du RSF vérifiés par `tools/verify_cia.py`).

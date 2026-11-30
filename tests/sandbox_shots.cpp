@@ -20,7 +20,7 @@ int main(int argc, char** argv) {
     hostgfx::romfs = argc > 1 ? argv[1] : "romfs";
     outDir = argc > 2 ? argv[2] : "build/sandbox";
     hostgfx::data = outDir;
-    App app; app.init();
+    App app; app.init(); app.unlockAll();
     app.frame(platform::Input{}, 1.f);
     record(app, "01_menu");
 

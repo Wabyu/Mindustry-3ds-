@@ -132,7 +132,8 @@ struct ItemDef {
     int hardness;
     float flammability, explosiveness, healthScaling;
     bool buildable;
-    int16_t spr;
+    int16_t spr;       // interface sheet (HUD, palette, sheets)
+    int16_t sprWorld;  // same image in the world sheet (belts, bridges, drills): no texture switch mid-world
 };
 
 struct WeaponDef {

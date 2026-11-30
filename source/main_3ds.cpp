@@ -18,6 +18,11 @@ C2D_SpriteSheet sheets[MDT_SHEET_COUNT];
 C2D_Image images[MDT_SPRITE_COUNT];
 C2D_TextBuf textBuf;
 int current = 0;
+// One white texel per sheet: rect() and line() are textured quads on the sheet already bound,
+// so alternating shapes and sprites never changes citro2d's source mode (each change flushes)
+C2D_Image solid[MDT_SHEET_COUNT];
+Tex3DS_SubTexture solidSub[MDT_SHEET_COUNT];
+C3D_Tex* boundTex = nullptr;
 
 u32 col(uint32_t c) { return C2D_Color32((c >> 24) & 0xff, (c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff); }
 }
@@ -39,6 +44,7 @@ void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t co
     p.center.x = q.cx; p.center.y = q.cy;
     p.depth = 0.5f;
     p.angle = q.angle;
+    boundTex = img.tex;
     if (color == 0xffffffff && blend == 0) {
         C2D_DrawImage(img, &p, nullptr);
     } else {
@@ -48,14 +54,33 @@ void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t co
     }
 }
 
+static const C2D_Image& solidImage() {
+    for (int s = 0; s < MDT_SHEET_COUNT; s++) if (solid[s].tex == boundTex) return solid[s];
+    return solid[0];
+}
+
+static void solidQuad(float x, float y, float w, float h, float angle, uint32_t c) {
+    const C2D_Image& img = solidImage();
+    if (!img.tex) { C2D_DrawRectSolid(x - w / 2, y - h / 2, 0.5f, w, h, col(c)); return; }
+    boundTex = img.tex;
+    C2D_DrawParams p;
+    p.pos.x = x; p.pos.y = y; p.pos.w = w; p.pos.h = h;
+    p.center.x = w / 2; p.center.y = h / 2;
+    p.depth = 0.5f; p.angle = angle;
+    C2D_ImageTint t;
+    C2D_PlainImageTint(&t, col(c), 1.f);
+    C2D_DrawImage(img, &p, &t);
+}
+
 void rect(float x, float y, float w, float h, uint32_t c) {
     snapRect(x, y, w, h);
-    if (w > 0 && h > 0) C2D_DrawRectSolid(x, y, 0.5f, w, h, col(c));
+    if (w > 0 && h > 0) solidQuad(x + w / 2, y + h / 2, w, h, 0, c);
 }
 
 void line(float x0, float y0, float x1, float y1, float width, uint32_t c) {
-    u32 k = col(c);
-    C2D_DrawLine(x0, y0, k, x1, y1, k, width, 0.5f);
+    float dx = x1 - x0, dy = y1 - y0, len = std::sqrt(dx * dx + dy * dy);
+    if (len <= 0) return;
+    solidQuad((x0 + x1) / 2, (y0 + y1) / 2, len, width, std::atan2(dy, dx), c);
 }
 
 void sysText(float x, float y, float scale, uint32_t c, const char* str, int align) {
@@ -158,6 +183,15 @@ bool init() {
         if (!sheets[s]) assetsOk = false;
     }
     for (int i = 0; i < MDT_SPRITE_COUNT && assetsOk; i++) images[i] = C2D_SpriteSheetGetImage(sheets[kSpriteRefs[i][0]], kSpriteRefs[i][1]);
+    if (assetsOk) for (int id : {(int)SPR_world_solid, (int)SPR_nine_solid}) {
+        // sample the middle of the 4x4 white image only (no neighbour can bleed in)
+        int s = kSpriteRefs[id][0];
+        solidSub[s] = *images[id].subtex;
+        float cu = (solidSub[s].left + solidSub[s].right) / 2, cv = (solidSub[s].top + solidSub[s].bottom) / 2;
+        float du = (solidSub[s].right - solidSub[s].left) / 8, dv = (solidSub[s].bottom - solidSub[s].top) / 8;
+        solidSub[s].left = cu - du; solidSub[s].right = cu + du; solidSub[s].top = cv - dv; solidSub[s].bottom = cv + dv;
+        solid[s].tex = images[id].tex; solid[s].subtex = &solidSub[s];
+    }
     return assetsOk;
 }
 void shutdown() {

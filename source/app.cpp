@@ -1326,7 +1326,7 @@ void App::drawBlock(int block, float sx, float sy, int rot, const Building* b, u
             gfx::sprite(d.sprRot, sx, sy, b ? b->timeDrilled * 2.f : 0, 1, 1, tint, blend);
             gfx::sprite(d.sprTop, sx, sy, 0, 1, 1, tint, blend);
             if (b && b->dominantItem >= 0 && !b->constructing)
-                gfx::sprite(kItems[b->dominantItem].spr, sx, sy, 0, 0.5f, 0.5f);  // drawMineItem-like ore marker
+                gfx::sprite(kItems[b->dominantItem].sprWorld, sx, sy, 0, 0.5f, 0.5f);  // drawMineItem-like ore marker
             break;
         case BType::MendProjector: case BType::OverdriveProjector: {
             // MendProjector.draw / OverdriveProjector.draw: region, top tinted base -> phase colour, pulsing with heat
@@ -1600,9 +1600,13 @@ void App::drawInner() {
     if (screen == Screen::Menu) { drawMenu(); return; }
     if (screen == Screen::Database) { drawDatabaseTop(); drawDatabaseBottom(); return; }
     if (screen == Screen::Research) { drawResearchTop(); drawResearchBottom(); return; }
+    uint64_t t0 = drawClock ? drawClock() : 0;
     drawWorld();
+    uint64_t t1 = drawClock ? drawClock() : 0;
     if (!hideHud) drawHud();
+    uint64_t t2 = drawClock ? drawClock() : 0;
     drawBottom();
+    if (drawClock) { uint64_t t3 = drawClock(); drawUs[0] += t1 - t0; drawUs[1] += t2 - t1; drawUs[2] += t3 - t2; }
 }
 
 void App::drawWorld() {
@@ -1698,7 +1702,7 @@ void App::drawWorld() {
                 float ax = -tilesize / 2, ay = b->xs[i] * tilesize / 2;
                 float v2x = ax * c - ay * s, v2y = ax * s + ay * c;
                 worldToScreen(*this, x * tilesize + v1x * b->ys[i] + v2x, y * tilesize + v1y * b->ys[i] + v2y, sx, sy);
-                gfx::sprite(kItems[b->ids[i]].spr, sx, sy, 0, 0.5f, 0.5f);
+                gfx::sprite(kItems[b->ids[i]].sprWorld, sx, sy, 0, 0.5f, 0.5f);
             }
         }
     // stacks on plastanium conveyors (StackConveyorBuild.draw: stack and item move from the source tile)
@@ -1719,7 +1723,7 @@ void App::drawWorld() {
             worldToScreen(*this, wx, wy, sx, sy);
             gfx::sprite(b->def().sprRot, sx, sy, lerp(a, bb, k));
             float sz = 0.5f * lerp(std::fmin((float)b->items.total / b->def().itemCapacity, 1.f), 1.f, 0.4f);
-            gfx::sprite(kItems[b->lastItem].spr, sx, sy, 0, sz, sz);
+            gfx::sprite(kItems[b->lastItem].sprWorld, sx, sy, 0, sz, sz);
         }
     // bridges
     for (auto& b : g.builds) {

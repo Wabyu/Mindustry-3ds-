@@ -237,8 +237,13 @@ void Game::updateBullets(float delta) {
         // BulletComp.collision: hit(), damage + status, removed unless pierce (Bullet.collided)
         // candidates from the unit grid (largest hitbox 10 + bullet hitSize), in index order
         int32_t cand[64]; int nc = 0;
-        forUnitsNear(b.x, b.y, 16.f + d.hitSize, [&](int32_t k) { if (nc < 64) cand[nc++] = k; });
-        std::sort(cand, cand + nc);
+        forUnitsNear(b.x, b.y, 16.f + d.hitSize, [&](int32_t k) {
+            // cheap reject before keeping a candidate: farther than the largest possible hit radius
+            const Unit& u = units[k];
+            float dx = u.x - b.x, dy = u.y - b.y, r = 8.f + std::fmax(3.f, d.hitSize / 2);
+            if (nc < 64 && dx * dx + dy * dy < r * r) cand[nc++] = k;
+        });
+        if (nc > 1) std::sort(cand, cand + nc);  // lowest index first, as the full scan did
         for (int ci = 0; ci < nc && !hit; ci++) {
             size_t i = (size_t)cand[ci];
             Unit& u = units[i];
@@ -290,12 +295,18 @@ void Game::updateBullets(float delta) {
 }
 
 // ---------------------------------------------------------------- units
+// the four hitbox corners cover at most 2 x 2 tiles: test each tile once, straight from the tile array
 static bool groundBlocked(Game& g, float x, float y, float half) {
-    const float pts[4][2] = {{-half, -half}, {half, -half}, {-half, half}, {half, half}};
-    for (auto& p : pts) {
-        int tx = (int)std::floor((x + p[0]) / tilesize + 0.5f), ty = (int)std::floor((y + p[1]) / tilesize + 0.5f);
-        if (g.solid(tx, ty) || g.isDeep(tx, ty)) return true;
-    }
+    int tx0 = (int)std::floor((x - half) / tilesize + 0.5f), tx1 = (int)std::floor((x + half) / tilesize + 0.5f);
+    int ty0 = (int)std::floor((y - half) / tilesize + 0.5f), ty1 = (int)std::floor((y + half) / tilesize + 0.5f);
+    if (tx0 < 0 || ty0 < 0 || tx1 >= g.width || ty1 >= g.height) return true;
+    for (int ty = ty0; ty <= ty1; ty++)
+        for (int tx = tx0; tx <= tx1; tx++) {
+            const Tile& t = g.tiles[ty * g.width + tx];
+            if (t.env && kBlocks[t.env].type == BType::StaticWall) return true;
+            if (kBlocks[t.floor].isDeep) return true;
+            if (t.build >= 0) { const Building& b = g.builds[t.build]; if (b.def().solid || b.constructing) return true; }
+        }
     return false;
 }
 
@@ -394,10 +405,14 @@ void Game::updateUnits(float delta) {
                     float r = range + 8;
                     int rr = (int)(r / tilesize) + 2;
                     int cx = (int)(u.x / tilesize), cy = (int)(u.y / tilesize);
-                    for (int y = cy - rr; y <= cy + rr; y++)
-                        for (int x = cx - rr; x <= cx + rr; x++) {
-                            int bi = buildIndexAt(x, y);
-                            if (bi < 0) continue;
+                    int ya = std::max(0, cy - rr), yb = std::min(height - 1, cy + rr);
+                    int xa = std::max(0, cx - rr), xb = std::min(width - 1, cx + rr);
+                    int32_t lastSeen = -1;
+                    for (int y = ya; y <= yb; y++)
+                        for (int x = xa; x <= xb; x++) {
+                            int bi = tiles[y * width + x].build;
+                            if (bi < 0 || bi == lastSeen) continue;  // a multi-tile block is seen once per row run
+                            lastSeen = bi;
                             Building& b = builds[bi];
                             if (b.team != enemy) continue;
                             float dx = buildX(b) - u.x, dy = buildY(b) - u.y, d2 = dx * dx + dy * dy;
@@ -566,7 +581,6 @@ void Game::updateUnits(float delta) {
         if (!a.alive) continue;
         int nn = 0;
         forUnitsNear(a.x, a.y, a.def().hitSize + 12.f, [&](int32_t j) { if (j > (int32_t)i && nn < 64) near[nn++] = j; });
-        std::sort(near, near + nn);
         for (int k = 0; k < nn; k++) {
             size_t j = (size_t)near[k];
             Unit& b = units[j];

@@ -19,21 +19,26 @@ Un programme Homebrew distinct du jeu, construit depuis les mêmes sources et la
 3. **Chargements** : lecture, chargement et champ de déplacement des 5 cartes officielles ; sauvegarde d'une partie, écriture et relecture sur la SD.
 4. **Scènes de performance**, rendues pour de vrai par citro2d. Chaque image avance la simulation d'un tick à 60 Hz.
 
-   | Scène | Images mesurées |
-   |---|---|
-   | Menu principal | 240 |
-   | Ground Zero (carte officielle) | 600 |
-   | Base industrielle de 2311 bâtiments (tapis pleins, 540 conduites) | 600 |
-   | Combat : Lancers, Arcs, Salvos, Scorchs, bouclier, murs de surtension, feux, ~80 ennemis | 600 |
-   | 140 unités au sol et en vol | 600 |
-   | Carte générée, puis la même avec la minimap ouverte | 2 × 300 |
-   | Interfaces : base de données, arbre technologique, pause, menu des secteurs | 240 / 240 / 120 / 120 |
+   | Scène | Images mesurées | Mouvement |
+   |---|---|---|
+   | Menu principal | 240 | — |
+   | Ground Zero (carte officielle), à l'arrêt puis en vol | 300 + 600 | boucle autour du noyau |
+   | Base industrielle de 2311 bâtiments (tapis pleins, 540 conduites), à l'arrêt puis en mouvement | 300 + 600 | caméra qui traverse la base |
+   | Combat : Lancers, Arcs, Salvos, Scorchs, bouclier, murs de surtension, feux, ~50 ennemis | 600 | boucle |
+   | 140 unités au sol et en vol | 600 | boucle |
+   | Ruinous Shores (300 × 300, 362 bâtiments) | 900 | traversée de la carte |
+   | Carte générée en vol, puis à l'arrêt avec la minimap ouverte | 2 × 300 | traversée, puis — |
+   | Interfaces : base de données, arbre technologique, pause, menu des secteurs | 240 / 240 / 120 / 120 | — |
+
+   Le mouvement passe par le stick, comme en jeu. Le joueur vole et la caméra le suit, donc de nouvelles cases entrent dans l'écran à chaque image. Sans unité joueur (base industrielle), la caméra se déplace à la même vitesse.
 
    Pour chaque scène :
    - FPS ;
    - temps d'image moyen, p95 et max ;
    - part des images au-delà de 16,7 et 33 ms ;
-   - simulation et dessin CPU (moyenne et max) ;
+   - simulation et dessin CPU (moyenne et max), attente de la synchronisation verticale ;
+   - simulation par phase (énergie, bâtiments, chemins, unités, projectiles, feux et effets) ;
+   - dessin par partie : monde, HUD, écran du bas ;
    - temps GPU (`C3D_GetDrawingTime`) ;
    - nombre de bâtiments, unités, projectiles et feux ;
    - pic de tas.
@@ -61,3 +66,20 @@ Un programme Homebrew distinct du jeu, construit depuis les mêmes sources et la
 - **Noyaux en cache** : `core()` et `closestCore()`, appelés par unité et par tick, ne parcourent plus tous les bâtiments.
 - **Convoyeurs endormis** (`ConveyorBuild` → `sleep()`, comme v146) : un tapis vide n'est plus visité à chaque tick ; il se réveille quand un objet arrive ou quand un voisin change.
 - Le benchmark v2 détaille la simulation par phase : énergie, bâtiments, chemins, unités, projectiles, feux et effets.
+
+### Old 3DS XL, 30/11/2026, v2 (`docs/bench/2026-11-30_old3dsxl_v2.txt`)
+- **Tests** : 260 réussis, 0 échec.
+- **Unités** : 57,6 FPS au lieu de 32,7, simulation moyenne de 4,6 ms.
+- **Calcul des chemins** : plus d'à-coup. La phase « chemins » coûte 0,13 ms par tick au plus.
+- **Base industrielle** : toujours 30 FPS. La simulation prend 6,1 ms, dont 5,8 ms pour les bâtiments. Le dessin CPU prend 13,5 ms.
+- **Dessin CPU** : 9,6 ms sur Ground Zero, 11 ms avec la minimap, alors que le GPU ne travaille que 3 à 4 ms. C'est devenu le premier poste.
+
+### Corrections qui en découlent (à vérifier avec la v3)
+- **Dessin** : le profilage sur PC (callgrind avec un backend vide) montre que notre code de dessin coûte environ 35 000 instructions par image, soit moins de 0,3 ms. Le temps console est donc dans citro2d.
+  - citro2d vide son lot de sommets (un appel GPU complet) à chaque changement de texture.
+  - Il le vide aussi à chaque alternance entre un rectangle plein et une image (`C2D_DrawRectSolid` puis `C2D_DrawImage` changent le mode de source ; vérifié dans `libcitro2d.a`).
+  - Le HUD, les barres, les fonds de panneaux et la minimap alternaient sans arrêt.
+  - Correctif 1 : les rectangles et les lignes sont maintenant dessinés avec un texel blanc présent dans chaque feuille (`world-solid`, `nine-solid`), en prenant celui de la feuille déjà liée.
+  - Correctif 2 : l'atlas est regroupé par usage, monde d'un côté et interface de l'autre. Les objets sur les tapis ont leur copie dans la feuille du monde.
+- **Unités et projectiles** : test d'obstacle au sol direct sur la grille, recherche de cibles bornée et sans doublon, tri de séparation supprimé. Callgrind : −38 % d'instructions sur la scène de combat, −35 % sur les unités.
+- La v3 du benchmark déplace le joueur pendant les mesures et découpe le dessin en monde, HUD et écran du bas.

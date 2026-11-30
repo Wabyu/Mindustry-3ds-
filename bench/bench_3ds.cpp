@@ -32,6 +32,7 @@ void overlay(int screen);
 int mdt_host_test_main(int argc, char** argv);
 
 using namespace mdt;
+static constexpr float kZoom = 2.f;  // app.cpp: screen pixels per world unit
 
 namespace {
 std::string kDirStr;  // platform::dataPath("bench"): SD:/3ds/mindustry-3ds/bench on the console
@@ -143,17 +144,43 @@ struct Stats {
 float avg(const std::vector<float>& v) { double s = 0; for (float x : v) s += x; return v.empty() ? 0 : (float)(s / v.size()); }
 float pct(std::vector<float> v, float p) { if (v.empty()) return 0; std::sort(v.begin(), v.end()); return v[std::min(v.size() - 1, (size_t)(p * v.size()))]; }
 
-void measure(App& app, const char* name, int frames, bool simulate = true) {
+// Scripted movement while measuring: the camera must scroll as in play (new tiles enter the view
+// every frame). 0 still, 1 circle (the player flies a loop of ~18 tiles radius, 5 s per turn),
+// 2 sweep (straight across the map, turning back at the edges)
+enum Move { Still = 0, Circle = 1, Sweep = 2 };
+
+static platform::Input moveInput(App& app, int move, int i, float& dirX) {
+    platform::Input in;
+    if (move == Circle) {
+        float a = i * 6.2831853f / 300.f;
+        in.stickX = std::cos(a); in.stickY = std::sin(a);
+    } else if (move == Sweep) {
+        float halfW = gfx::TopW / 2.f / kZoom;
+        if (app.camX > app.game.width * tilesize - halfW - 2 * tilesize) dirX = -1;
+        if (app.camX < halfW + 2 * tilesize) dirX = 1;
+        in.stickX = dirX; in.stickY = 0.35f * std::sin(i * 6.2831853f / 480.f);
+    }
+    // no player unit (factory): pan the camera at a flying unit's speed instead
+    if (move != Still && app.game.player < 0) { app.camX += in.stickX * 2.5f; app.camY += in.stickY * 2.5f; }
+    return in;
+}
+
+void measure(App& app, const char* name, int frames, bool simulate = true, int move = Still) {
     if (aborted) return;
     Stats st;
     platform::Input none;
+    float dirX = 1;
+    int startTX = (int)(app.camX / tilesize), startTY = (int)(app.camY / tilesize);
+    app.drawClock = nowUs;
+    for (auto& d : app.drawUs) d = 0;
+    int drawFrames = 0;
     app.game.profileClock = nowUs;
     for (auto& p : app.game.profile) p = 0;
     app.game.profileTicks = 0;
     uint64_t last = nowUs();
     for (int i = 0; i < frames + 60 && !aborted; i++) {
         uint64_t t0 = nowUs();
-        if (simulate) app.frame(none, 1.f);  // fixed step: the cost of one 60 Hz tick per frame
+        if (simulate) app.frame(moveInput(app, move, i, dirX), 1.f);  // fixed step: the cost of one 60 Hz tick per frame
         uint64_t t1 = nowUs();
         backend::frameBegin();          // waits for the previous frame (C3D_FRAME_SYNCDRAW): not draw time
         uint64_t t1b = nowUs();
@@ -167,7 +194,8 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
         gfx::text(4, 225, 0.38f, 0xffd37fff, b);
         backend::frameEnd();
         uint64_t t3 = nowUs();
-        if (i == 59) { for (auto& p : app.game.profile) p = 0; app.game.profileTicks = 0; }
+        if (i == 59) { for (auto& p : app.game.profile) p = 0; app.game.profileTicks = 0; for (auto& d : app.drawUs) d = 0; }
+        if (i >= 60) drawFrames++;
         if (i >= 60) {  // the first second warms caches and fills belts
             st.sim.push_back((t1 - t0) / 1000.f);
             st.draw.push_back((t2 - t1b) / 1000.f);
@@ -199,6 +227,13 @@ void measure(App& app, const char* name, int frames, bool simulate = true) {
         line("  sim by phase (ms/tick): power %.2f  buildings %.2f  flow field %.2f  units %.2f  bullets %.2f  fires+fx %.2f",
              pg.profile[0] * k, pg.profile[1] * k, pg.profile[2] * k, pg.profile[3] * k, pg.profile[4] * k, pg.profile[5] * k);
     }
+    if (app.drawUs[0] + app.drawUs[1] + app.drawUs[2] > 0 && drawFrames > 0) {
+        float k = 1.f / (1000.f * drawFrames);
+        line("  draw by part (ms/frame): world %.2f  HUD %.2f  bottom screen %.2f", app.drawUs[0] * k, app.drawUs[1] * k, app.drawUs[2] * k);
+    }
+    if (move != Still) line("  moving: %s, camera tile %d,%d -> %d,%d, player %s", move == Circle ? "loop" : "sweep", startTX, startTY,
+                            (int)(app.camX / tilesize), (int)(app.camY / tilesize), app.game.player >= 0 ? "flying" : "none (camera pan)");
+    app.drawClock = nullptr;
     line("  %d buildings, %d units, %d bullets, %d fires   heap max %u KiB", nb, nu, nbul, (int)g.fires.size(), (unsigned)(st.heapMax / 1024));
 }
 
@@ -217,7 +252,8 @@ void sceneGroundZero(App& app) {
     app.game.loadMap(d, 0);
     app.game.winWave = 0;
     if (Building* c = app.game.core(TeamSharded)) centerOn(app, c->tx, c->ty);
-    measure(app, "Ground Zero (carte officielle, debut)", 600);
+    measure(app, "Ground Zero (carte officielle, debut)", 300);
+    measure(app, "Ground Zero en vol (boucle autour du noyau)", 600, true, Circle);
 }
 
 void sceneFactory(App& app) {
@@ -244,7 +280,8 @@ void sceneFactory(App& app) {
     }
     for (int i = 0; i < 300; i++) g.update(1.f);
     centerOn(app, 30, 30);
-    measure(app, "Base industrielle (2311 batiments, tapis pleins)", 600);
+    measure(app, "Base industrielle (2311 batiments, tapis pleins)", 300);
+    measure(app, "Base industrielle en mouvement (camera qui traverse)", 600, true, Sweep);
 }
 
 void sceneCombat(App& app) {
@@ -276,7 +313,7 @@ void sceneCombat(App& app) {
     for (int i = 0; i < 6; i++) g.createFire(40 + i, 10 + i * 4);
     g.wave = 8; g.runWave(); g.runWave();
     centerOn(app, 30, 22);
-    measure(app, "Combat (lasers, eclairs, bouclier, feux, ~50 ennemis)", 600);
+    measure(app, "Combat (lasers, eclairs, bouclier, feux, ~50 ennemis)", 600, true, Circle);
 }
 
 void sceneUnits(App& app) {
@@ -291,7 +328,7 @@ void sceneUnits(App& app) {
     for (int i = 0; i < 70; i++) g.spawnUnit(i % 2 ? U_dagger : U_mace, TeamSharded, (20 + (i % 10) * 1.5f) * tilesize, (10 + (i / 10) * 5) * tilesize);
     g.updateFlowField();
     centerOn(app, 40, 30);
-    measure(app, "Unites (140 unites, combat sol et air)", 600);
+    measure(app, "Unites (140 unites, combat sol et air)", 600, true, Circle);
 }
 
 void sceneGenerated(App& app) {
@@ -299,10 +336,21 @@ void sceneGenerated(App& app) {
     app.game.generateMap(1234567, 1, 1);
     for (int i = 0; i < 120; i++) app.game.update(1.f);
     if (Building* c = app.game.core(TeamSharded)) centerOn(app, c->tx, c->ty);
-    measure(app, "Carte generee (survie)", 300);
+    measure(app, "Carte generee (survie, en vol)", 300, true, Sweep);
     app.minimap = true; app.miniTimer = 0;
     measure(app, "Carte generee + minimap ouverte", 300);
     app.minimap = false;
+}
+
+void sceneRuinousShores(App& app) {
+    // largest official map with the most buildings: fly across it
+    resetGame(app);
+    std::vector<uint8_t> d;
+    platform::readFile(platform::assetPath("maps/ruinousShores.m3d"), d);
+    app.game.loadMap(d, 3);
+    app.game.winWave = 0;
+    if (Building* c = app.game.core(TeamSharded)) centerOn(app, c->tx, c->ty);
+    measure(app, "Ruinous Shores en vol (300x300, 362 batiments)", 900, true, Sweep);
 }
 
 void sceneInterfaces(App& app) {
@@ -406,6 +454,7 @@ int main() {
     if (!aborted) sceneFactory(app);
     if (!aborted) sceneCombat(app);
     if (!aborted) sceneUnits(app);
+    if (!aborted) sceneRuinousShores(app);
     if (!aborted) sceneGenerated(app);
     if (!aborted) sceneInterfaces(app);
     line("[mem] end: heap in use %u KiB, free app %u KiB, linear %u KiB", (unsigned)(heapUsed() / 1024),

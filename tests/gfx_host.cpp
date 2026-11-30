@@ -34,7 +34,7 @@ void begin(Screen s, uint32_t clear) {
     char b[96]; std::snprintf(b, sizeof b, "{\"op\":\"begin\",\"screen\":%d,\"color\":%u}", (int)s, clear); emit(b);
 }
 void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t color, float blend) {
-    if (id < 0 || id >= MDT_SPRITE_COUNT) return;
+    if (id < 0 || id >= MDT_SPRITE_COUNT || !hostgfx::recording) return;
     // record the exact C2D_DrawParams the 3DS backend would send
     QuadParams q = spriteQuad(kSpriteRefs[id][2], kSpriteRefs[id][3], x, y, rot, sx, sy);
     char b[260];
@@ -43,6 +43,7 @@ void sprite(int id, float x, float y, float rot, float sx, float sy, uint32_t co
     emit(b);
 }
 void rect(float x, float y, float w, float h, uint32_t c) {
+    if (!hostgfx::recording) return;
     snapRect(x, y, w, h);
     if (w <= 0 || h <= 0) return;
     char b[160]; std::snprintf(b, sizeof b, "{\"op\":\"rect\",\"x\":%.2f,\"y\":%.2f,\"w\":%.2f,\"h\":%.2f,\"color\":%u}", x, y, w, h, c); emit(b);

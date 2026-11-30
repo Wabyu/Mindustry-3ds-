@@ -77,6 +77,9 @@ public:
     bool exitRequested = false;
     bool hideHud = false;
     // performance counters over a 2 s window (shown in the pause screen)
+    // benchmark: per-screen draw time (world, HUD, bottom screen) when drawClock is set (micros)
+    uint64_t (*drawClock)() = nullptr;
+    uint64_t drawUs[3] = {};
     struct Perf { uint64_t windowStart = 0, simUs = 0, drawUs = 0; int frames = 0; float fps = 0, simMs = 0, drawMs = 0; } perf;  // control scenes: world only
     std::string toast; float toastTime = 0;
     int lastPlaceX = -9999, lastPlaceY = -9999;

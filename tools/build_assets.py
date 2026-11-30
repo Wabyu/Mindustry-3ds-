@@ -203,16 +203,25 @@ class Sprites:
         for old in os.listdir(gfx_dir):
             if old.startswith("sheet") and old.endswith(".t3s"):
                 os.remove(os.path.join(gfx_dir, old))
-        # greedy split into sheets whose area fits comfortably inside 1024x1024
-        sheets, cur, area = [], [], 0
+        # sheets by use: citro2d flushes its vertex batch on every texture change, so the world (top
+        # screen) and the interface (glyphs, 9-patches, icons, block / item icons) live in different
+        # sheets and each screen draws long runs from one sheet. Within a group: greedy split by area.
         budget = SHEET_MAX * SHEET_MAX * 0.70
-        for i, img in enumerate(self.images):
-            a = (img.width + 2) * (img.height + 2)
-            if cur and area + a > budget:
-                sheets.append(cur); cur, area = [], 0
-            cur.append(i); area += a
-        if cur:
-            sheets.append(cur)
+        ui_prefix = ("glyph-", "nine-", "icon-", "item-")
+        groups = [[i for i, n in enumerate(self.names) if not n.startswith(ui_prefix)],
+                  [i for i, n in enumerate(self.names) if n.startswith(ui_prefix)]]
+        sheets = []
+        for members in groups:
+            cur, area = [], 0
+            for i in members:
+                img = self.images[i]
+                a = (img.width + 2) * (img.height + 2)
+                if cur and area + a > budget:
+                    sheets.append(cur); cur, area = [], 0
+                cur.append(i); area += a
+            if cur:
+                sheets.append(cur)
+        self.sheet_areas = [sum((self.images[i].width + 2) * (self.images[i].height + 2) for i in m) for m in sheets]
         refs = [None] * len(self.images)
         for s, members in enumerate(sheets):
             lines = ["--atlas -f rgba8888 -z auto --border edge"]  # 1 px colour-matched border: no bleeding between packed sprites
@@ -883,6 +892,7 @@ def assign_sprites(up, sp, blocks, items, units):
     sp.add("error", required=False)
     for it in items:
         it["spr"] = sp.add("item-" + it["name"])
+        it["spr_world"] = sp.add_derived("world-item-" + it["name"], "item-" + it["name"], lambda im: im)
     for b in blocks:
         n, t = b["name"], b["type"]
         b["spr"] = b["spr_top"] = b["spr_rot"] = b["spr_team"] = b["spr_var"] = b["spr_extra"] = -1
@@ -1057,6 +1067,10 @@ def assign_sprites(up, sp, blocks, items, units):
     for k in range(0, 40, 5):  # FireComp.regions: 40 frames, every fifth kept for the atlas
         sp.add("fire%d" % k)
     sp.add("logo")
+    # solid white texel in each sheet: the 3DS backend draws rect() and line() with it, because
+    # citro2d flushes its batch every time it alternates between untextured and textured quads
+    sp.add_image("world-solid", Image.new("RGBA", (4, 4), (255, 255, 255, 255)))
+    sp.add_image("nine-solid", Image.new("RGBA", (4, 4), (255, 255, 255, 255)))
     add_ui(up, sp)
 
 
@@ -1298,10 +1312,10 @@ def write_content(gen, blocks, items, units, sectors, sp, block_ids, item_ids, u
          "#include \"content_gen.hpp\"", "namespace mdt {"]
     c.append("const ItemDef kItems[ITEM_COUNT] = {")
     for it in items:
-        c.append('  {"%s", 0x%06x, %s, %d, %s, %s, %s, %d, %d}, ' % (
+        c.append('  {"%s", 0x%06x, %s, %d, %s, %s, %s, %d, %d, %d}, ' % (
             it["name"], it["color"], cfloat(it.get("cost", 1)), int(it.get("hardness", 0)),
             cfloat(it.get("flammability", 0)), cfloat(it.get("explosiveness", 0)),
-            cfloat(it.get("healthScaling", 0)), 1 if it.get("buildable", True) else 0, it.get("spr", -1)))
+            cfloat(it.get("healthScaling", 0)), 1 if it.get("buildable", True) else 0, it.get("spr", -1), it.get("spr_world", -1)))
     c.append("};")
 
     st_ids = {st["field"]: i for i, st in enumerate(statuses)}
